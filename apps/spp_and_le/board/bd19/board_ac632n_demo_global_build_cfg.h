@@ -25,7 +25,7 @@
 #define FLASH_SIZE_2M							0x200000
 #define FLASH_SIZE_4M							0x400000
 
-#define CONFIG_FLASH_SIZE                       FLASH_SIZE_1M    //配置FLASH大小
+#define CONFIG_FLASH_SIZE                       FLASH_SIZE_256K  //按 256K 兼容配置（256K/512K 样机通用；512K 专用可改 512K 并去掉 CONFIG_256K_FLASH）
 
 
 /* Above Macros Affect Periods Of Both Code Compiling And Post-build */
@@ -118,4 +118,3 @@
 #endif
 
 #endif
-

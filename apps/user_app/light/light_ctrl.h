@@ -1,0 +1,64 @@
+/**
+ * @file    light_ctrl.h
+ * @brief   灯控状态、CAN 命令应用与灯效服务接口
+ * @depend  can/can_protocol.h
+ */
+
+#ifndef _LIGHT_CTRL_H_
+#define _LIGHT_CTRL_H_
+
+#include "typedef.h"
+#include "can/can_protocol.h"
+
+// 当前生效灯态（存盘/恢复也只保存这些字段，不保存动画相位）
+typedef struct
+{
+    u8 on;     // 1=亮；0=灭（由真值表算出）
+    u8 mode;   // 1=常亮，2=呼吸，3=渐变
+    u8 level;  // 亮度档（0~5；0 为最小维持，不是关灯）
+    u8 rgb[3]; // 当前 R/G/B
+    u8 speed;  // 速度/音频频率（0~100）
+    u8 music;  // 音乐音量（保留；当前灯效不使用）
+} light_state_t;
+
+/**
+ * @brief 填入上电默认态：白灯、常亮、满档
+ * @param state 输出：默认状态
+ */
+void light_ctrl_default_state(light_state_t *state);
+
+/**
+ * @brief 初始化灯控与动画引擎，并输出首帧
+ * @param restored 上电状态（有效记录恢复值或默认态）
+ * @note 必须已在 user_main 中调用过 rgb_pwm_init()；WS2812FX_init() 只在此调用一次
+ */
+void light_ctrl_init(const light_state_t *restored);
+
+/**
+ * @brief 应用一条已解析的 CAN 命令：真值表、有效字段与占位模式判定
+ * @param cmd 已解析的命令
+ * @note 只改状态，不出光；真正生效在下一拍 light_ctrl_tick()；
+ *       模式 4/5 整帧忽略；不写 flash
+ */
+void light_ctrl_apply(const can_light_cmd_t *cmd);
+
+/**
+ * @brief 周期服务：推进动画、按需重配段，并在关灯时输出 0
+ * @note 每拍在任务上下文调用；内部先推进动画库时钟再调 WS2812FX_service()
+ */
+void light_ctrl_tick(void);
+
+/**
+ * @brief 取当前生效状态（只读）
+ * @return 指向内部状态的常量指针
+ */
+const light_state_t *light_ctrl_state(void);
+
+/**
+ * @brief 输出层读取的当前亮度系数
+ * @return 0=关灯；否则为当前档位对应的输出系数
+ * @note 供 neo_pixel.c 的 ws281x_show() 在每次出帧时调用
+ */
+u8 light_ctrl_output_scale(void);
+
+#endif /* _LIGHT_CTRL_H_ */

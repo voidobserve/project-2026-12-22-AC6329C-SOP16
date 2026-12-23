@@ -9,10 +9,7 @@
             },
             "command": "make all -j`nproc`",
             "problemMatcher": [],
-            "group": {
-                "kind": "build",
-                "isDefault": true
-            }
+            "group": "build"
         }
         ,{
             "label": "clean",
@@ -32,7 +29,10 @@
             },
             "command": "make ac632n_spp_and_le -j`nproc`",
             "problemMatcher": [],
-            "group": "build"
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            }
         } 
         ,{
             "label": "clean_ac632n_spp_and_le",

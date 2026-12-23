@@ -101,6 +101,7 @@ CXXFLAGS :=
 DEFINES := \
 	-DSUPPORT_MS_EXTENSIONS \
 	-DCONFIG_RELEASE_ENABLE \
+	-DCONFIG_256K_FLASH \
 	-DCONFIG_CPU_BD19 \
 	-DCONFIG_NEW_BREDR_ENABLE \
 	-DCONFIG_FREE_RTOS_ENABLE \
@@ -169,6 +170,10 @@ INCLUDES := \
 	-I../../../../include_lib/media/media_new/media/cpu/bd19 \
 	-I../../../../include_lib/media/media_new/media/cpu/bd19/asm \
 	-I../../../../apps/spp_and_le/include \
+	-I../../../../apps/user_app \
+	-I../../../../apps/user_app/ws2812-fx-lib \
+	-I../../../../apps/user_app/ws2812-fx-lib/WS2812FX_C \
+	-I../../../../apps/user_app/ws2812-fx-lib/Adafruit_NeoPixel_C \
 	-I../../../../apps/spp_and_le/board/bd19 \
 	-I../../../../apps/common \
 	-I../../../../apps/common/device \
@@ -435,7 +440,17 @@ c_SRC_FILES := \
 	../../../../cpu/bd19/spi_test.c \
 	../../../../cpu/bd19/tone_player.c \
 	../../../../cpu/bd19/uart_dev.c \
-	../../../../apps/spp_and_le/user_app/user_main.c
+	../../../../apps/user_app/user_main.c \
+	../../../../apps/user_app/light/rgb_pwm.c \
+	../../../../apps/user_app/light/light_ctrl.c \
+	../../../../apps/user_app/can/sit2515.c \
+	../../../../apps/user_app/can/can_protocol.c \
+	../../../../apps/user_app/storage/save_flash.c \
+	../../../../apps/user_app/ws2812-fx-lib/ws2812fx_port.c \
+	../../../../apps/user_app/ws2812-fx-lib/Adafruit_NeoPixel_C/neo_pixel.c \
+	../../../../apps/user_app/ws2812-fx-lib/WS2812FX_C/ws2812fx2.c \
+	../../../../apps/user_app/ws2812-fx-lib/WS2812FX_C/ws2812fx_effect.c \
+	../../../../apps/user_app/ws2812-fx-lib/WS2812FX_C/ws2812fx_tool.c
 
 
 # 需要编译的 .S 文件
