@@ -12,7 +12,7 @@
 |---|---|
 | 第一次接手，想搞清代码怎么跑起来 | [程序框架.md](程序框架.md) |
 | 改灯效 / 调亮度 / 调呼吸与渐变速度 | [用户功能与灯效.md](用户功能与灯效.md) |
-| 查 CAN 帧格式、位域、开关真值表 | [通信与控制.md](通信与控制.md) |
+| 查 CAN 帧格式、位域、开关真值表 | [CAN协议.md](CAN协议.md) |
 | 参数存哪、掉电丢不丢、升级后为什么回白灯 | [存盘与上下电行为.md](存盘与上下电行为.md) |
 | 灯不亮 / 不认帧 / 颜色错位 / 模式没反应 | [排查与已知坑.md](排查与已知坑.md) |
 | 用 PcanView 人工发帧测试、下载后怎么验收 | [调试手册.md](调试手册.md) |
@@ -20,7 +20,7 @@
 
 **只要三句话的版本**：
 
-1. 业务状态集中在 `light_ctrl.c` 的 `state`（`light_state_t`）；改行为 = 改 `light_ctrl_apply()` + `light_ctrl_tick()`。
+1. 业务状态集中在 `light_ctrl.c` 的 `light_state`（`light_state_t`）；改行为 = 改 `light_ctrl_apply()` + `light_ctrl_tick()`。
 2. 命令只有一个来源：CAN 扩展帧 `0x18FF3728`（`can_protocol_parse()` → `light_ctrl_apply()`）。
 3. 出光只有一条路：`user_main.c` 的周期节拍（`USER_TICK_MS`）→ `light_ctrl_tick()` → `WS2812FX_service()` → `ws281x_show()` → `rgb_pwm_set_rgb_scale()` → 3 路 PWM。
 
@@ -33,7 +33,7 @@
 | [README.md](README.md) | 索引、约定、事实来源 | 增删文档时 |
 | [程序框架.md](程序框架.md) | 分层、启动、任务/定时器、数据流、引脚、配置宏 | 改初始化顺序、加模块、改引脚 |
 | [用户功能与灯效.md](用户功能与灯效.md) | 模式映射、动画库接入、亮度/速度换算、占位模式 | 增删灯效、改换算、改颜色池 |
-| [通信与控制.md](通信与控制.md) | CAN 物理层、帧格式、位域、真值表、边界 | 改协议、改开关/亮度/模式判定 |
+| [CAN协议.md](CAN协议.md) | CAN 物理层、帧格式、位域、真值表、边界 | 改协议、改开关/亮度/模式判定 |
 | [存盘与上下电行为.md](存盘与上下电行为.md) | 记录布局、校验、防抖、上电恢复、OTA/全擦 | 改记录结构、改存储 ID、改上电行为 |
 | [排查与已知坑.md](排查与已知坑.md) | 现象→排查链、已知坑、待确认、自检 | 每踩一个新坑就加一条 |
 | [调试手册.md](调试手册.md) | 下载后怎么测、PcanView 设置、示例帧→预期 | 改协议示例、改占位模式、换硬件测试条件 |
@@ -42,7 +42,7 @@
 
 | 材料 | 位置 | 用途 |
 |---|---|---|
-| 引脚/功能表 | [脚位和功能.md](../脚位和功能.md) | 硬件引脚事实来源（硬件最终态未定，见排查篇） |
+| 引脚/功能表 | [脚位和功能.md](../脚位和功能.md) | 硬件引脚事实来源（硬件最终态未定，见 [排查与已知坑.md](排查与已知坑.md)） |
 | 构建与下载入口 | [程序框架.md](程序框架.md) 的“构建与下载” | 默认 VSCode 任务与脚本说明 |
 | 内部测试记录/交接 | 不在 docs；由 `.agents/` 维护 | 开发过程与待办，不入库 |
 
@@ -56,7 +56,7 @@
 
 - 本文档不写行号，只写文件名、函数名、宏名。
 - 可调参数不写当前值（时长/速度系数/百分比/颜色等）：用宏名、函数名或规范表；改值只改源码，文档不用跟着改。
-- 协议位域、帧 ID、DLC、模式编号、字节长度等接口/格式常量保留在 [通信与控制.md](通信与控制.md)。
+- 协议位域、帧 ID、DLC、模式编号、字节长度等接口/格式常量保留在 [CAN协议.md](CAN协议.md)。
 - 发现文档与代码不一致：以代码为准，同步修改文档。
 
 ---
@@ -65,18 +65,24 @@
 
 | 项 | 状态 |
 |---|---|
-| 编译 | ✅ 最近一轮 `ac632n_spp_and_le` 按 256K 兼容配置编译通过（含 WS2812FX 适配、4 字节对齐、中文注释、串口波特率修正） |
-| 下载 | ✅ 15:27 构建时 256K 样机在线，`Write sector...`/`Write block...` 成功，最新固件已写入 256K 板（全擦 → 白灯）；512K 样机未用此版本实测（容量上兼容） |
-| 上板逐项验证 | ⚠️ 尚未由开发侧完成（用户按 [调试手册.md](调试手册.md) 测试） |
+| 编译 | ✅ 2026-12-23 18:02 `ac632n_spp_and_le` 编译通过（256K 配置、蓝牙关闭、`user_init/user_main` 拆分、两路审阅 P1 修复、`USER_LOWPOWER_ENABLE=0` 关闭低功耗、去除睡眠 `>`/`<` 调试打印、头文件保护宏统一 `__XXX_H__`、用户区命名整理、WS2812FX、对齐、中文注释、UART 1.5M、CAN Listen-only 静默） |
+| 下载/上板（静默前版本） | ✅ 用户自行下载并上板：按测试帧顺序完成 PcanView 1~7 项，逐项有对应响应；每 50ms 重复发送同一帧动画不重头；掉电保存（保持当前模式）通过。该版本为 Normal+ACK，非当前静默版 |
+| 下载/上板（当前静默版） | ⚠️ 18:02 构建时设备离线 → 未下载；静默模式尚未上板验证，待客户在有另一个 ACK 节点的总线上测试反馈 |
+| 上板逐项验证 | ✅ 核心项用户上板确认（静默前版本，详见 [调试手册.md](调试手册.md) 的实测表）；⚠️ 关灯后掉电保持、mode 0、防抖窗口内断电、Request 保持、B5、CAN 混合负载、无效帧/边界、长时间/总线异常等其余项待客户反馈；模式 4/5 占位未实现 |
+| CAN 模式 | ✅ 代码改静默 Listen-only（`CANCTRL=0x60`、回读 `CANSTAT&0xE0==0x60`）；启动日志应为 `[can] init stat=60 ...`；不发送应用帧、不 ACK/错误帧；测试需另一 ACK 节点（见 [调试手册.md](调试手册.md)） |
 | 模式 4（流水） | 🚧 占位：整帧忽略，待客户确认 |
 | 模式 5（声控/律动） | 🚧 占位：整帧忽略，待客户确认；无本地 MIC |
 | 硬件最终态（R5、Pin1、电平、隔离、DC-DC 等） | 🚧 未定，按旧板脚位实现 |
-| flash 适配 | ✅ 当前默认 `CONFIG_FLASH_SIZE=FLASH_SIZE_256K` + `-DCONFIG_256K_FLASH`（256K/512K 样机通用）：`FLASH_BIN_SIZE 0x3b000`、`FLASH_NEED_SIZE 0x3f000`、`VM_REAL_SIZE 0x3000`；512K 专用完整路径可改 `FLASH_SIZE_512K` 并去掉 `-DCONFIG_256K_FLASH`（`FLASH_NEED_SIZE 0x7f000`、VM 0x41000、OTA 检查 PASS） |
-| OTA / 升级 | ⚠️ 当前 256K 兼容构建 VM 不足，OTA 更新检查各方式 FAIL（仅 USB 下载）；`CONFIG_APP_OTA_ENABLE=0`（SDK 默认示例也相同），RCSP/BLE OTA 未启用；`update_result_get` 回白灯路径保留、未实机验证 |
-| 串口打印 | ⚠️ `TCFG_UART0_ENABLE` 已开；波特率已由 15M 改为 `1500000`（与SDK 默认示例一致）；打印脚 `IO_PORT_DP`（USB0DP / 12脚）；最新固件已下载，待用 USB-TTL 1.5M 确认 |
+| flash 适配 | ✅ 当前 `CONFIG_FLASH_SIZE=FLASH_SIZE_256K`、**不定义 `CONFIG_256K_FLASH`**；关闭未用 BLE/EDR 后：`app.bin` 65,736B、`FLASH_BIN_SIZE 0x14000`、`FLASH_NEED_SIZE 0x1f000`、`VM_REAL_SIZE 0xa000`；256K/512K 均可下；需要保留 SDK 蓝牙 demo 时改用 512K+ 配置或 256K 专用路径（见 [排查与已知坑.md](排查与已知坑.md) 的“flash 配置要匹配实际容量”） |
+| OTA / 升级 | ⚠️ `CONFIG_APP_OTA_ENABLE=0`（SDK 默认示例也相同），RCSP/BLE OTA 未启用；蓝牙关闭后 BLE/EDR/BLE RCSP 升级项 FAIL（不可用），UART 与 USB HID 升级空间检查 PASS；`vm_need_recover()` 回白灯路径已修、未实机验证 |
+| 串口打印 | ✅ 已由 15:32/16:19 日志确认 `[can] init ...`、`[user] ready`（1.5 Mbps、USB0DP）；`TCFG_UART0_ENABLE` 已开、TX=`IO_PORT_DP`（USB0DP / 12脚）、RX 不接；静默版预期 `[can] init stat=60 ...`，未抓日志 |
+| 蓝牙 / SDK 测试功能 | ✅ 已关闭：`TCFG_USER_BLE_ENABLE=0`、`TCFG_USER_EDR_ENABLE=0`、`CONFIG_APP_MULTI=0`、`CONFIG_APP_IDLE=1`、`app_idle.c` 去掉演示定时器；16:19 日志（16:16 版）已确认 idle、无 `MULTI_CONN`/`GATT_CLIENT scan_en`/`COMM_EDR`；最新静默版未重抓日志 |
+| 代码审阅 | ✅ 两路只读审查完成（逻辑/架构）；已修 P1：OTA 缓存查询、渐变 B4 速度、常亮仅调亮度即时生效、B5 保存、默认亮度宏、CAN RX 标志 BIT MODIFY 单清、存档映射/失效重试；用户已上板确认模式 1~3、重复帧、掉电保存等核心项 |
+| 启动日志 `>`/`<` | ✅ 已定位：板级 `sleep_exit_callback()`/`sleep_enter_callback()` 的调试 `putchar`（非蓝牙栈/非 config 差异）；已注释。同时 `USER_LOWPOWER_ENABLE=0` 关闭低功耗（`TCFG_LOWPOWER_LOWPOWER_SEL` 覆盖为 0） |
+| 命名 | ✅ 按 ai配置 `02-编码习惯` 整理：`light_state`、`saved_light_state`、`pending_light_state`、`is_dirty`、`command`、`rx_frame`、`rx_buffer`、`poll_index`、`read_length_bytes`、`run_app_tick`、`poll_can_frames` 等；无 `s_`/`g_` 作用域前缀；SDK `u8/u16/u32` 与第三方库符号保留 |
 
 > 本文档所称“待确认/占位”都是当前代码的真实行为；不要按需求设想当成已实现。
 
 ---
 
-*文档建立：2026-12-23；依据工作区代码状态（含未提交的 CAN/灯效/记忆/WS2812FX 改动）。*
+*文档建立：2026-12-23；依据当前代码与 12-23 用户上板实测结果；静默模式改动后的验证边界见 [调试手册.md](调试手册.md)。*

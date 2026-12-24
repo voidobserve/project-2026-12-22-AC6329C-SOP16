@@ -130,6 +130,7 @@ void update_mode_api_v2(UPDATA_TYPE type, void (*priv_param_fill_hdl)(UPDATA_PAR
 void update_param_priv_fill(UPDATA_PARM *p, void *priv, u16 priv_len);
 u16 update_result_get(void);
 bool device_is_first_start();
+bool vm_need_recover(void);
 int update_result_deal();
 void update_result_set(u16 result);
 void update_clear_result();

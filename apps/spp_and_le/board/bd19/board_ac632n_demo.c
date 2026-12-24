@@ -10,6 +10,7 @@
 #include "rtc_alarm.h"
 #include "asm/pwm_led.h"
 #include "user_cfg.h"
+#include "user_config.h"
 #include "usb/otg.h"
 #include "norflash.h"
 
@@ -25,6 +26,14 @@
 #define AT_UART_PORT_ID        3  // wakeup_param 里面的port id
 
 void board_power_init(void);
+
+// 低功耗总开关在用户区 user_config.h：1=允许进入低功耗；0=不进入低功耗
+#undef TCFG_LOWPOWER_LOWPOWER_SEL
+#if USER_LOWPOWER_ENABLE
+#define TCFG_LOWPOWER_LOWPOWER_SEL SLEEP_EN
+#else
+#define TCFG_LOWPOWER_LOWPOWER_SEL 0
+#endif
 
 /************************** LOW POWER config ****************************/
 const struct low_power_param power_param = {
@@ -653,7 +662,8 @@ void board_set_soft_poweroff(void)
 
 void sleep_exit_callback(u32 usec)
 {
-	putchar('>');
+	// 这里只保留 SDK 的睡眠调试标记说明，不向串口打印；避免与业务日志混在一起
+	/* putchar('>'); */
     APP_IO_DEBUG_0(A, 5);
 }
 
@@ -661,7 +671,7 @@ void sleep_enter_callback(u8  step)
 {
 	/* 此函数禁止添加打印 */
 	if (step == 1) {
-		putchar('<');
+		/* putchar('<'); */
 		APP_IO_DEBUG_1(A, 5);
 		/*dac_power_off();*/
 	} else {

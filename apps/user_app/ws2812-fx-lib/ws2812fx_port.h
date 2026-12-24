@@ -4,8 +4,8 @@
  * @depend  typedef.h
  */
 
-#ifndef _WS2812FX_PORT_H_
-#define _WS2812FX_PORT_H_
+#ifndef __WS2812FX_PORT_H__
+#define __WS2812FX_PORT_H__
 
 #include "typedef.h"
 
@@ -51,4 +51,4 @@ void sound_triggered_by_colorful_lights_clear(void);
  */
 u8 get_sound_triggered_by_meteor_lights(void);
 
-#endif /* _WS2812FX_PORT_H_ */
+#endif /* __WS2812FX_PORT_H__ */

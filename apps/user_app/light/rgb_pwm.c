@@ -4,18 +4,19 @@
  * @depend  light/rgb_pwm.h、user_config.h
  */
 
+#include "asm/mcpwm.h"
 #include "light/rgb_pwm.h"
 #include "user_config.h"
 
 // 一路 PWM 的通道号与引脚
-struct rgb_pwm_pin
+typedef struct
 {
-    pwm_ch_num_type ch;
+    pwm_ch_num_type channel;
     u8 pin;
-};
+} rgb_pwm_pin_t;
 
 // 顺序固定为 R/G/B；改引脚/通道只改 user_config.h 的映射
-static const struct rgb_pwm_pin rgb_pwm_pins[] = {
+static const rgb_pwm_pin_t rgb_pwm_pins[] = {
     {USER_RGB_CH_R, USER_RGB_PIN_R},
     {USER_RGB_CH_G, USER_RGB_PIN_G},
     {USER_RGB_CH_B, USER_RGB_PIN_B},
@@ -30,10 +31,10 @@ static const struct rgb_pwm_pin rgb_pwm_pins[] = {
  */
 static u16 rgb_pwm_scale_channel(u8 value, u8 scale)
 {
-    u16 dimmed;
+    u16 dimmed_value;
 
-    dimmed = (u16)(((u32)value * scale + 127) / 255);
-    return (u16)(((u32)dimmed * USER_RGB_PWM_DUTY_MAX + 127) / 255);
+    dimmed_value = (u16)(((u32)value * scale + 127) / 255);
+    return (u16)(((u32)dimmed_value * USER_RGB_PWM_DUTY_MAX + 127) / 255);
 }
 
 /**
@@ -62,18 +63,20 @@ u8 rgb_pwm_brightness_scale(u8 percent)
  */
 void rgb_pwm_init(void)
 {
-    struct pwm_platform_data cfg;
-    u8 i;
+    struct pwm_platform_data configuration;
+    u8 pin_index;
 
-    for (i = 0; i < sizeof(rgb_pwm_pins) / sizeof(rgb_pwm_pins[0]); i++) {
-        cfg.pwm_aligned_mode = pwm_edge_aligned;
-        cfg.pwm_ch_num = rgb_pwm_pins[i].ch;
-        cfg.frequency = USER_RGB_PWM_FREQ_HZ;
-        cfg.duty = 0;
-        cfg.h_pin = rgb_pwm_pins[i].pin;
-        cfg.l_pin = -1; // 单端输出，不用互补端
-        cfg.complementary_en = 0;
-        mcpwm_init(&cfg);
+    for (pin_index = 0;
+         pin_index < sizeof(rgb_pwm_pins) / sizeof(rgb_pwm_pins[0]);
+         pin_index++) {
+        configuration.pwm_aligned_mode = pwm_edge_aligned;
+        configuration.pwm_ch_num = rgb_pwm_pins[pin_index].channel;
+        configuration.frequency = USER_RGB_PWM_FREQ_HZ;
+        configuration.duty = 0;
+        configuration.h_pin = rgb_pwm_pins[pin_index].pin;
+        configuration.l_pin = -1; // 单端输出，不用互补端
+        configuration.complementary_en = 0;
+        mcpwm_init(&configuration);
     }
     // 打开三路所在时基；漏掉这一步通道有配置但无波形
     mctimer_muilty_chx_open_or_close(USER_RGB_PWM_CH_MASK, 1);

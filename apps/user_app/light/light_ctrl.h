@@ -4,11 +4,19 @@
  * @depend  can/can_protocol.h
  */
 
-#ifndef _LIGHT_CTRL_H_
-#define _LIGHT_CTRL_H_
+#ifndef __LIGHT_CTRL_H__
+#define __LIGHT_CTRL_H__
 
 #include "typedef.h"
 #include "can/can_protocol.h"
+
+// 模式取值：1~3 为已实现灯效；4/5 为协议占位（整帧忽略，不落盘）
+#define LIGHT_MODE_STATIC    1u
+#define LIGHT_MODE_BREATHING 2u
+#define LIGHT_MODE_GRADUAL   3u
+#define LIGHT_MODE_IS_SUPPORTED(m)                                             \
+    ((m) >= LIGHT_MODE_STATIC && (m) <= LIGHT_MODE_GRADUAL)
+#define LIGHT_MODE_IS_PLACEHOLDER(m) ((m) >= 4u && (m) <= 5u)
 
 // 当前生效灯态（存盘/恢复也只保存这些字段，不保存动画相位）
 typedef struct
@@ -23,24 +31,24 @@ typedef struct
 
 /**
  * @brief 填入上电默认态：白灯、常亮、满档
- * @param state 输出：默认状态
+ * @param default_state 输出：默认状态
  */
-void light_ctrl_default_state(light_state_t *state);
+void light_ctrl_default_state(light_state_t *default_state);
 
 /**
  * @brief 初始化灯控与动画引擎，并输出首帧
- * @param restored 上电状态（有效记录恢复值或默认态）
+ * @param restored_state 上电状态（有效记录恢复值或默认态）
  * @note 必须已在 user_main 中调用过 rgb_pwm_init()；WS2812FX_init() 只在此调用一次
  */
-void light_ctrl_init(const light_state_t *restored);
+void light_ctrl_init(const light_state_t *restored_state);
 
 /**
  * @brief 应用一条已解析的 CAN 命令：真值表、有效字段与占位模式判定
- * @param cmd 已解析的命令
+ * @param command 已解析的命令
  * @note 只改状态，不出光；真正生效在下一拍 light_ctrl_tick()；
  *       模式 4/5 整帧忽略；不写 flash
  */
-void light_ctrl_apply(const can_light_cmd_t *cmd);
+void light_ctrl_apply(const can_light_cmd_t *command);
 
 /**
  * @brief 周期服务：推进动画、按需重配段，并在关灯时输出 0
@@ -61,4 +69,4 @@ const light_state_t *light_ctrl_state(void);
  */
 u8 light_ctrl_output_scale(void);
 
-#endif /* _LIGHT_CTRL_H_ */
+#endif /* __LIGHT_CTRL_H__ */

@@ -32,26 +32,26 @@ static void tick_handler(void *priv)
  * 每拍最多处理有限批次，避免总线持续有帧时饿死灯效与存盘；
  * 只接受本协议的扩展数据帧，其余帧丢弃后继续取下一帧。
  */
-static void can_poll_tick(void)
+static void poll_can_frames(void)
 {
-    can_frame_t frame;
-    can_light_cmd_t cmd;
-    u8 n;
+    can_frame_t rx_frame;
+    can_light_cmd_t command;
+    u8 poll_index;
 
-    for (n = 0; n < 4; n++) {
-        if (!sit2515_poll(&frame)) {
+    for (poll_index = 0; poll_index < 4; poll_index++) {
+        if (!sit2515_poll(&rx_frame)) {
             break;
         }
-        if (!frame.ext || frame.rtr || frame.len < 8) {
+        if (!rx_frame.ext || rx_frame.rtr || rx_frame.len < 8) {
             continue;
         }
-        if (frame.id != CAN_LIGHT_RX_ID) {
+        if (rx_frame.id != CAN_LIGHT_RX_ID) {
             continue;
         }
-        if (!can_protocol_parse(frame.data, frame.len, &cmd)) {
+        if (!can_protocol_parse(rx_frame.data, rx_frame.len, &command)) {
             continue;
         }
-        light_ctrl_apply(&cmd);
+        light_ctrl_apply(&command);
     }
 }
 
@@ -59,9 +59,9 @@ static void can_poll_tick(void)
  * @brief 一个节拍的全部业务：收帧 → 状态/灯效 → 存盘
  * @note 顺序不可换：先应用命令再出光，最后按生效状态通知存盘；全在任务上下文
  */
-static void app_tick_10ms(void)
+static void run_app_tick(void)
 {
-    can_poll_tick();
+    poll_can_frames();
     light_ctrl_tick();
     save_flash_notify(light_ctrl_state());
     save_flash_tick();
@@ -75,25 +75,27 @@ static void app_tick_10ms(void)
  */
 static void user_light_boot(void)
 {
-    light_state_t state;
-    u8 ota_reset;
+    light_state_t boot_state;
+    u8 is_ota_reset;
 
     rgb_pwm_init();
-    // update_result_get() 读取后会清升级标志；须在 app_main 的升级收尾之后调用
-    ota_reset = (update_result_get() == UPDATA_SUCC) ? 1 : 0;
-    if (ota_reset) {
+    // 启动阶段 update_result_get() 已消费并缓存升级结果；不要再读一次，改用不消费的缓存查询
+    is_ota_reset = vm_need_recover() ? 1 : 0;
+    if (is_ota_reset) {
         save_flash_invalidate();
     }
-    if (ota_reset || !save_flash_load(&state)) {
-        light_ctrl_default_state(&state);
-        save_flash_set_baseline(&state);
+    if (is_ota_reset || !save_flash_load(&boot_state)) {
+        // OTA 复位或记忆读取失败，设置为默认状态并且不主动写 flash
+        light_ctrl_default_state(&boot_state);
+        save_flash_set_baseline(&boot_state);
     }
-    light_ctrl_init(&state);
+    light_ctrl_init(&boot_state);
 }
 
 /**
- * @brief 用户任务入口：启动灯控/CAN/节拍并进入主循环
+ * @brief 用户初始化：灯控/记忆、CAN 驱动与节拍定时器
  * @param p_param 未使用
+ * @note 只做初始化、不进入循环；由 user_main() 在任务启动时调用
  */
 void user_init(void *p_param)
 {
@@ -103,11 +105,23 @@ void user_init(void *p_param)
     sit2515_init();
     os_sem_create(&tick_sem, 0);
     sys_s_hi_timer_add(NULL, tick_handler, USER_TICK_MS);
+}
+
+/**
+ * @brief 用户主任务：先初始化，再等待节拍调度收帧/灯效/存盘
+ * @param p_param 未使用
+ * @note 由 app_main 的 task_info_table 以 "user_main" 创建
+ */
+void user_main(void *p_param)
+{
+    (void)p_param;
+
+    user_init(p_param);
     printf("[user] ready\n");
 
     while (1) {
         // 超时 0 表示一直等，直到 tick_handler 释放信号量
         os_sem_pend(&tick_sem, 0);
-        app_tick_10ms();
+        run_app_tick();
     }
 }

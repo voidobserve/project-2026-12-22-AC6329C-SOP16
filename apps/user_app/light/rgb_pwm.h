@@ -3,8 +3,8 @@
  * @brief   三路 RGB 模拟 PWM 输出与亮度换算接口
  */
 
-#ifndef _RGB_PWM_H_
-#define _RGB_PWM_H_
+#ifndef __RGB_PWM_H__
+#define __RGB_PWM_H__
 
 #include "typedef.h"
 
@@ -40,4 +40,4 @@ void rgb_pwm_set_rgb(u8 r, u8 g, u8 b, u8 percent);
  */
 void rgb_pwm_set_rgb_scale(u8 r, u8 g, u8 b, u8 scale);
 
-#endif /* _RGB_PWM_H_ */
+#endif /* __RGB_PWM_H__ */

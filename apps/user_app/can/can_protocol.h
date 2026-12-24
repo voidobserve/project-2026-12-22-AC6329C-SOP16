@@ -3,8 +3,8 @@
  * @brief   CAN 灯控下行帧：ID 与 8 字节命令的位域定义
  */
 
-#ifndef _CAN_PROTOCOL_H_
-#define _CAN_PROTOCOL_H_
+#ifndef __CAN_PROTOCOL_H__
+#define __CAN_PROTOCOL_H__
 
 #include "typedef.h"
 
@@ -28,12 +28,13 @@ typedef struct
 
 /**
  * @brief 把 CAN 的 8 字节数据区按位域拆成命令结构
- * @param data CAN 数据区首地址
- * @param len 数据长度（少于 8 字节直接失败）
- * @param cmd 输出：解析结果
+ * @param payload CAN 数据区首地址
+ * @param length_bytes 数据长度（少于 8 字节直接失败）
+ * @param command 输出：解析结果
  * @return 1=解析成功；0=长度不足
  * @note 只拆位域，不判断 Power/Area 合法性，也不执行任何状态变更
  */
-u8 can_protocol_parse(const u8 *data, u8 len, can_light_cmd_t *cmd);
+u8 can_protocol_parse(const u8 *payload, u8 length_bytes,
+                      can_light_cmd_t *command);
 
-#endif /* _CAN_PROTOCOL_H_ */
+#endif /* __CAN_PROTOCOL_H__ */

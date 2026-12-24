@@ -4,8 +4,8 @@
  * @depend  asm/gpio.h、asm/mcpwm.h
  */
 
-#ifndef _USER_CONFIG_H_
-#define _USER_CONFIG_H_
+#ifndef __USER_CONFIG_H__
+#define __USER_CONFIG_H__
 
 #include "asm/gpio.h"
 #include "asm/mcpwm.h"
@@ -40,11 +40,14 @@
 #define USER_CAN_PIN_MOSI IO_PORTB_07 // 主出从入（接 SIT2515 SI）
 #define USER_CAN_PIN_MISO IO_PORTB_05 // 主入从出（接 SIT2515 SO，输入上拉）
 
-// 产品角色：BODY 读 B1.6；CHASSIS 读 B1.7；真值表见 docs/通信与控制.md
+// 产品角色：BODY 读 B1.6；CHASSIS 读 B1.7；真值表见 docs/CAN协议.md
 
-#define USER_LAMP_ROLE_BODY    0
-#define USER_LAMP_ROLE_CHASSIS 1
+#define USER_LAMP_ROLE_BODY    0 // 身体灯
+#define USER_LAMP_ROLE_CHASSIS 1 // 底盘灯
 #define USER_LAMP_ROLE         USER_LAMP_ROLE_BODY
+
+// 低功耗开关：1=允许芯片进入低功耗；0=不进入低功耗（当前产品不需要低功耗）
+#define USER_LOWPOWER_ENABLE 0
 
 // 节拍与存储：存盘布局/防抖说明见 docs/存盘与上下电行为.md
 
@@ -54,4 +57,4 @@
 // syscfg 存储项 ID（用户区专用，勿与 SDK 占用冲突）
 #define USER_LIGHT_SAVE_ID 15
 
-#endif /* _USER_CONFIG_H_ */
+#endif /* __USER_CONFIG_H__ */

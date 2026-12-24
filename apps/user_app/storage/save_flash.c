@@ -34,170 +34,204 @@ typedef struct
 } light_save_t;
 #pragma pack()
 
-static light_state_t saved;   // 最近一次已落盘（或设为基线）的状态
-static light_state_t pending; // 防抖窗口内最新的待写状态
-static u8 dirty;              // 1=存在待写变化
-static u16 debounce_ms;       // 自最近一次变化以来的累计等待时长
+static light_state_t saved_light_state;   // 最近一次已落盘（或设为基线）的状态
+static light_state_t pending_light_state; // 防抖窗口内最新的待写状态
+static u8 is_dirty;                       // 1=存在待写变化
+static u16 debounce_elapsed_ms;           // 自最近一次变化以来的累计等待时长
+
+static void state_to_record(const light_state_t *light_state,
+                            light_save_t *record);
 
 /**
  * @brief 比较两个灯态的所有持久化字段是否相同
- * @param a 状态 A（只读）
- * @param b 状态 B（只读）
+ * @param left_state 状态 A（只读）
+ * @param right_state 状态 B（只读）
  * @return 1=相同；0=有差异
+ * @note 用 state_to_record() 的打包结果比较，新增持久化字段时只改映射/结构体，不再手抄比较
  */
-static u8 state_equal(const light_state_t *a, const light_state_t *b)
+static u8 state_equal(const light_state_t *left_state,
+                      const light_state_t *right_state)
 {
-    return (a->on == b->on) && (a->mode == b->mode) && (a->level == b->level) &&
-           (a->rgb[0] == b->rgb[0]) && (a->rgb[1] == b->rgb[1]) &&
-           (a->rgb[2] == b->rgb[2]) && (a->speed == b->speed) &&
-           (a->music == b->music);
+    light_save_t ra;
+    light_save_t rb;
+
+    state_to_record(left_state, &ra);
+    state_to_record(right_state, &rb);
+    return memcmp(&ra, &rb, sizeof(ra) - sizeof(ra.crc16)) == 0;
 }
 
 /**
  * @brief 把灯态组装成持久化记录并计算 CRC
- * @param state 待保存灯态（只读）
- * @param rec 输出：组装好的记录
+ * @param light_state 待保存灯态（只读）
+ * @param record 输出：组装好的记录
  */
-static void state_to_record(const light_state_t *state, light_save_t *rec)
+static void state_to_record(const light_state_t *light_state,
+                            light_save_t *record)
 {
-    memset(rec, 0, sizeof(*rec));
-    rec->magic = LIGHT_SAVE_MAGIC;
-    rec->version = LIGHT_SAVE_VERSION;
-    rec->len = sizeof(*rec);
-    rec->flags = state->on ? LIGHT_SAVE_FLAG_ON : 0;
-    rec->mode = state->mode;
-    rec->level = state->level;
-    rec->rgb[0] = state->rgb[0];
-    rec->rgb[1] = state->rgb[1];
-    rec->rgb[2] = state->rgb[2];
-    rec->speed = state->speed;
-    rec->music = state->music;
-    rec->crc16 = CRC16(rec, sizeof(*rec) - sizeof(rec->crc16));
+    memset(record, 0, sizeof(*record));
+    record->magic = LIGHT_SAVE_MAGIC;
+    record->version = LIGHT_SAVE_VERSION;
+    record->len = sizeof(*record);
+    record->flags = light_state->on ? LIGHT_SAVE_FLAG_ON : 0;
+    record->mode = light_state->mode;
+    record->level = light_state->level;
+    record->rgb[0] = light_state->rgb[0];
+    record->rgb[1] = light_state->rgb[1];
+    record->rgb[2] = light_state->rgb[2];
+    record->speed = light_state->speed;
+    record->music = light_state->music;
+    record->crc16 = CRC16(record, sizeof(*record) - sizeof(record->crc16));
+}
+
+/**
+ * @brief 把持久化记录映射回灯态（只做字段搬运，不校验）
+ * @param record 已通过 record_valid() 的记录（只读）
+ * @param light_state 输出：灯态
+ * @note 与 state_to_record() 成对维护；新增字段时两处一起改并递增 LIGHT_SAVE_VERSION
+ */
+static void record_to_state(const light_save_t *record,
+                            light_state_t *light_state)
+{
+    memset(light_state, 0, sizeof(*light_state));
+    light_state->on = (record->flags & LIGHT_SAVE_FLAG_ON) ? 1 : 0;
+    light_state->mode = record->mode;
+    light_state->level = record->level;
+    light_state->rgb[0] = record->rgb[0];
+    light_state->rgb[1] = record->rgb[1];
+    light_state->rgb[2] = record->rgb[2];
+    light_state->speed = record->speed;
+    light_state->music = record->music;
 }
 
 /**
  * @brief 校验记录的魔数、版本、长度、范围与 CRC
- * @param rec 待校验记录（只读）
- * @param read_len syscfg_read() 返回的实际读取长度
+ * @param record 待校验记录（只读）
+ * @param read_length_bytes syscfg_read() 返回的实际读取长度
  * @return 1=有效；0=无效（调用方回退白灯）
  * @note 占位模式 4/5 与越界字段一律判无效；旧版本记录也判无效
  */
-static u8 record_valid(const light_save_t *rec, int read_len)
+static u8 record_valid(const light_save_t *record, int read_length_bytes)
 {
-    if (read_len != (int)sizeof(*rec)) {
+    if (read_length_bytes != (int)sizeof(*record)) {
         return 0;
     }
-    if (rec->magic != LIGHT_SAVE_MAGIC || rec->version != LIGHT_SAVE_VERSION ||
-        rec->len != sizeof(*rec)) {
+    if (record->magic != LIGHT_SAVE_MAGIC ||
+        record->version != LIGHT_SAVE_VERSION ||
+        record->len != sizeof(*record)) {
         return 0;
     }
-    if (rec->flags & ~LIGHT_SAVE_FLAG_ON) {
+    if (record->flags & ~LIGHT_SAVE_FLAG_ON) {
         return 0;
     }
-    if (rec->mode != 1 && rec->mode != 2 && rec->mode != 3) {
+    if (!LIGHT_MODE_IS_SUPPORTED(record->mode)) {
         return 0;
     }
-    if (rec->level > 5 || rec->speed > 100) {
+    if (record->level > 5 || record->speed > 100) {
         return 0;
     }
-    return rec->crc16 == CRC16(rec, sizeof(*rec) - sizeof(rec->crc16));
+    return record->crc16 ==
+           CRC16(record, sizeof(*record) - sizeof(record->crc16));
 }
 
 /**
  * @brief 写入一条无效记录，用于 OTA 成功后回白灯
+ * @return 1=写入成功；0=重试后仍失败
  */
-void save_flash_invalidate(void)
+u8 save_flash_invalidate(void)
 {
-    light_save_t rec;
+    light_save_t record;
+    u8 attempt;
 
-    memset(&rec, 0, sizeof(rec)); // 全 0：魔数/长度/CRC 都不过，读取时判无效
-    syscfg_write(USER_LIGHT_SAVE_ID, &rec, sizeof(rec));
+    memset(&record, 0,
+           sizeof(record)); // 全 0：魔数/长度/CRC 都不过，读取时判无效
+    for (attempt = 0; attempt < 3; attempt++) {
+        if (syscfg_write(USER_LIGHT_SAVE_ID, &record, sizeof(record)) ==
+            (int)sizeof(record)) {
+            return 1;
+        }
+    }
+    printf("[save] invalidate failed\n");
+    return 0;
 }
 
 /**
  * @brief 读取并校验记录，有效时恢复灯态并建立基线
- * @param state 输出：恢复的灯态（仅返回 1 时有效）
+ * @param light_state 输出：恢复的灯态（仅返回 1 时有效）
  * @return 1=记录有效并已恢复；0=无记录/校验失败
  */
-u8 save_flash_load(light_state_t *state)
+u8 save_flash_load(light_state_t *light_state)
 {
-    light_save_t rec;
-    int ret;
+    light_save_t record;
+    int read_length;
 
-    memset(&rec, 0, sizeof(rec));
-    ret = syscfg_read(USER_LIGHT_SAVE_ID, &rec, sizeof(rec));
-    if (!record_valid(&rec, ret)) {
+    memset(&record, 0, sizeof(record));
+    read_length = syscfg_read(USER_LIGHT_SAVE_ID, &record, sizeof(record));
+    if (!record_valid(&record, read_length)) {
         return 0;
     }
-    state->on = (rec.flags & LIGHT_SAVE_FLAG_ON) ? 1 : 0;
-    state->mode = rec.mode;
-    state->level = rec.level;
-    state->rgb[0] = rec.rgb[0];
-    state->rgb[1] = rec.rgb[1];
-    state->rgb[2] = rec.rgb[2];
-    state->speed = rec.speed;
-    state->music = rec.music;
-    saved = *state; // 恢复值即基线，避免随后被当作“变化”重写一遍
-    dirty = 0;
-    debounce_ms = 0;
+    record_to_state(&record, light_state);
+    saved_light_state =
+        *light_state; // 恢复值即基线，避免随后被当作“变化”重写一遍
+    is_dirty = 0;
+    debounce_elapsed_ms = 0;
     return 1;
 }
 
 /**
  * @brief 把给定状态设为“已落盘基线”，不写 flash
- * @param state 基线状态
+ * @param light_state 基线状态
  */
-void save_flash_set_baseline(const light_state_t *state)
+void save_flash_set_baseline(const light_state_t *light_state)
 {
-    saved = *state;
-    dirty = 0;
-    debounce_ms = 0;
+    saved_light_state = *light_state;
+    is_dirty = 0;
+    debounce_elapsed_ms = 0;
 }
 
 /**
  * @brief 每拍通知当前生效状态，必要时开始/重置防抖计时
- * @param state 当前生效状态（只读）
+ * @param light_state 当前生效状态（只读）
  */
-void save_flash_notify(const light_state_t *state)
+void save_flash_notify(const light_state_t *light_state)
 {
-    if (state_equal(state, &saved)) {
+    if (state_equal(light_state, &saved_light_state)) {
         // 已回到基线：撤销待写
-        dirty = 0;
-        debounce_ms = 0;
+        is_dirty = 0;
+        debounce_elapsed_ms = 0;
         return;
     }
-    if (!dirty || !state_equal(state, &pending)) {
+    if (!is_dirty || !state_equal(light_state, &pending_light_state)) {
         // 新变化：采最新状态并重新开始防抖计时（合并窗口内的中间态）
-        pending = *state;
-        debounce_ms = 0;
-        dirty = 1;
+        pending_light_state = *light_state;
+        debounce_elapsed_ms = 0;
+        is_dirty = 1;
     }
 }
 
 /**
- * @brief 每拍推进防抖计时，到窗口后把 pending 写入 syscfg
+ * @brief 每拍推进防抖计时，到窗口后把 pending_light_state 写入 syscfg
  * @note 写操作只在任务上下文执行；失败不清脏，稍后重试
  */
 void save_flash_tick(void)
 {
-    light_save_t rec;
+    light_save_t record;
 
-    if (!dirty) {
+    if (!is_dirty) {
         return;
     }
-    debounce_ms += USER_TICK_MS;
-    if (debounce_ms < USER_SAVE_DEBOUNCE_MS) {
+    debounce_elapsed_ms += USER_TICK_MS;
+    if (debounce_elapsed_ms < USER_SAVE_DEBOUNCE_MS) {
         return;
     }
 
-    state_to_record(&pending, &rec);
-    if (syscfg_write(USER_LIGHT_SAVE_ID, &rec, sizeof(rec)) ==
-        (int)sizeof(rec)) {
-        saved = pending;
-        dirty = 0;
-        debounce_ms = 0;
+    state_to_record(&pending_light_state, &record);
+    if (syscfg_write(USER_LIGHT_SAVE_ID, &record, sizeof(record)) ==
+        (int)sizeof(record)) {
+        saved_light_state = pending_light_state;
+        is_dirty = 0;
+        debounce_elapsed_ms = 0;
     } else {
         // 写失败：回退窗口余量，稍后重试；期间若状态再变会重新走 notify
-        debounce_ms = USER_SAVE_DEBOUNCE_MS - 1000;
+        debounce_elapsed_ms = USER_SAVE_DEBOUNCE_MS - 1000;
     }
 }

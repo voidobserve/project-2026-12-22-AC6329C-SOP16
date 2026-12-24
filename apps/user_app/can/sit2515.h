@@ -3,8 +3,8 @@
  * @brief   SIT2515 接收接口与 CAN 帧描述
  */
 
-#ifndef _SIT2515_H_
-#define _SIT2515_H_
+#ifndef __SIT2515_H__
+#define __SIT2515_H__
 
 #include "typedef.h"
 
@@ -19,7 +19,7 @@ typedef struct
 } can_frame_t;
 
 /**
- * @brief 初始化 SIT2515 为 500 kbps、Normal 模式（收 + ACK）
+ * @brief 初始化 SIT2515 为 500 kbps、静默模式（Listen-only：只收，不 ACK）
  * @note 会配置并占用 SPI 引脚；只在启动任务调用，内部有等待复位/模式切换的延时
  */
 void sit2515_init(void);
@@ -32,4 +32,4 @@ void sit2515_init(void);
  */
 u8 sit2515_poll(can_frame_t *frame);
 
-#endif /* _SIT2515_H_ */
+#endif /* __SIT2515_H__ */

@@ -67,7 +67,7 @@ const struct task_info task_info_table[] = {
 #if (CONFIG_APP_HILINK)
     {"hilink_task",         2,     0,   1024,   0},//定义线程 hilink任务调度
 #endif
-    {"user_init",           3,     0,   512,    512},
+    {"user_main",           3,     0,   512,    512},
     {0, 0},
 };
 
@@ -118,7 +118,7 @@ void check_power_on_key(void)
 }
 
 
-void user_init(void *p_param);
+void user_main(void *p_param);
 void app_main()
 {
     struct intent it;
@@ -232,7 +232,7 @@ void app_main()
     set_charge_event_flag(1);
 #endif
 
-    task_create(user_init, NULL, "user_init");
+    task_create(user_main, NULL, "user_main");
 }
 
 /*
@@ -278,5 +278,4 @@ __attribute__((used)) int *__errno()
     static int err;
     return &err;
 }
-
 

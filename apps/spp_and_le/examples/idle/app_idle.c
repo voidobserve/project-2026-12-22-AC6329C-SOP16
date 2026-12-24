@@ -57,7 +57,8 @@ static void idle_app_start()
 
     clk_set("sys", BT_NORMAL_HZ);
 
-    timer_wakeup_id = sys_timer_add(NULL, idle_timer_handle_test, 2000);
+    // 本工程不使用 SDK idle 演示定时器，避免周期性唤醒日志
+    timer_wakeup_id = 0;
 
 }
 
@@ -102,7 +103,9 @@ static int idle_state_machine(struct application *app, enum app_state state,
     case APP_STA_STOP:
         break;
     case APP_STA_DESTROY:
-        sys_timer_del(timer_wakeup_id);// 关闭idle定时器
+        if (timer_wakeup_id) {
+            sys_timer_del(timer_wakeup_id);
+        }
         break;
     }
 
@@ -122,4 +125,3 @@ REGISTER_APPLICATION(app_app_idle) = {
 };
 
 #endif
-

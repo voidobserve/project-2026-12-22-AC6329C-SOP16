@@ -21,7 +21,7 @@
 #define CONFIG_APP_SPP_LE                 0 //SPP + LE or LE's client
 #define CONFIG_APP_FTMS                   0 //FTMS
 #define CONFIG_APP_FINDMY                 0 //FINDMY
-#define CONFIG_APP_MULTI                  1 //蓝牙LE多连 + spp
+#define CONFIG_APP_MULTI                  0 //蓝牙LE多连 + spp
 #define CONFIG_APP_DONGLE                 0 //usb + 蓝牙(ble 主机),PC hid设备
 #define CONFIG_APP_CENTRAL                0 //ble client,中心设备
 #define CONFIG_APP_LL_SYNC                0 //腾讯连连
@@ -30,7 +30,7 @@
 #define CONFIG_APP_TUYA                   0 //涂鸦协议
 #define CONFIG_APP_AT_COM                 0 //AT com HEX格式命令
 #define CONFIG_APP_AT_CHAR_COM            0 //AT com 字符串格式命令
-#define CONFIG_APP_IDLE                   0 //空闲任务
+#define CONFIG_APP_IDLE                   1 //空闲任务（本工程无蓝牙，不启动 SDK 演示应用）
 #define CONFIG_APP_CONN_24G               0 //基于BLE的2.4g,板级只需要开BLE
 #define CONFIG_APP_HILINK                 0 //华为协议
 #define CONFIG_APP_ELECTROCAR             0 //电车项目,注意将板级处ADKEY以及别的IO占用失能, 关闭低功耗:TCFG_LOWPOWER_LOWPOWER_SEL设置为0
@@ -437,4 +437,3 @@
 
 
 #endif
-

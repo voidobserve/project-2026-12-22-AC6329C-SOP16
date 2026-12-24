@@ -1,8 +1,8 @@
-# 通信与控制（CAN 灯控）
+# CAN 协议（灯控下行）
 
-> 本文是 CAN 帧格式与本机行为的**唯一事实源**；帧 ID/位域常量集中在 `apps/user_app/can/can_protocol.h` 与 `apps/user_app/can/can_protocol.c`，驱动在 `apps/user_app/can/sit2515.c`。
+> 本文是当前工程使用的 CAN 下行协议（帧格式、位域、真值表、示例）与本机行为的**唯一事实源**；帧 ID/位域常量集中在 `apps/user_app/can/can_protocol.h` 与 `apps/user_app/can/can_protocol.c`，驱动在 `apps/user_app/can/sit2515.c`。
 > 测试步骤与示例帧速查见 [调试手册.md](调试手册.md)；开关状态如何变灯见 [用户功能与灯效.md](用户功能与灯效.md)。
-> 核对日期：2026-12-23；未上板逐项验证处标 ⚠️。
+> 核对日期：2026-12-23；用户已上板确认的部分项与未验证项见 [调试手册.md](调试手册.md) 的“当前验证边界”。
 
 ---
 
@@ -12,16 +12,16 @@
 车机 / CAN 主节点
    │  29 位扩展数据帧，ID = CAN_LIGHT_RX_ID（0x18FF3728），DLC 8
    ▼
-SIT2515（RX0 / RX1，Normal 模式，只接收 + 链路层 ACK）
-│  按 USER_TICK_MS 轮询 sit2515_poll() → can_poll_tick()
+SIT2515（RX0 / RX1，静默 Listen-only 模式：只接收，不发 ACK/错误帧）
+│  按 USER_TICK_MS 轮询 sit2515_poll() → poll_can_frames()
    ▼
 can_protocol_parse() → light_ctrl_apply() → light_ctrl_tick() → R/G/B PWM
 ```
 
-- **方向**：只有车机 → 灯控盒。本节点不发送任何应用帧、不做上报；CAN 链路层 ACK 由 SIT2515 自动产生。
+- **方向**：只有车机 → 灯控盒。本节点不发送任何应用帧、不做上报；CAN 模块工作在静默模式（Listen-only），不发送 ACK 或错误帧。总线需由车机/主控等其它正常节点提供 ACK；若总线上只有 PCAN-View 和本机，发送会因无 ACK 报错/重发。
 - **地址**：只认 `CAN_LIGHT_RX_ID`（`0x18FF3728`）的 29 位扩展帧。
 - **长度**：DLC 必须 ≥ 8（按 8 字节解析）；标准帧、远程帧、其它 ID 一律丢弃。
-- **时序**：每拍（`USER_TICK_MS`）轮询一次；单次最多处理 `can_poll_tick()` 循环上限的帧数；帧间按正常 CAN 总线间隔即可。
+- **时序**：每拍（`USER_TICK_MS`）轮询一次；单次最多处理 `poll_can_frames()` 循环上限的帧数；帧间按正常 CAN 总线间隔即可。
 - **没有专门的声控触发位/能量值**：B4、B5 是仅有的两个“速度/音量”类字段；模式 5 目前占位，B5 不参与。
 
 ---
@@ -32,14 +32,15 @@ can_protocol_parse() → light_ctrl_apply() → light_ctrl_tick() → R/G/B PWM
 |---|---|
 | 控制器 | SIT2515（寄存器兼容 MCP2515），外置 8 MHz 晶振；经 GPIO 软 SPI 访问 |
 | 位速率 | 500 kbps；采样点按 CNF1/CNF2/CNF3 配置（见 `sit2515_init()`） |
-| 模式 | Normal（可收 + ACK）；不配置回环/只听；不发送 |
+| 模式 | 静默/Listen-only（`CANCTRL`/`CANSTAT` 的 REQOP/OPMODE=011）；只接收，不发送 ACK/错误帧；不发应用帧 |
+| 启动日志 | 初始化回读 `CANSTAT & 0xE0 == 0x60`；应看到 `[can] init stat=60 ...`（`stat=00` 是旧 Normal 模式版） |
 | 引脚 | CS=PA7、SCK=PB6、MOSI=PB7、MISO=PB5（宏名 `USER_CAN_PIN_*`）；无 INT 连线 |
 | 接收 | 轮询 `CANINTF` 的 RX0IF/RX1IF；读对应 RX 缓冲后写 0 清标志；RXM=11 接收全部有效帧，由软件按 ID 过滤 |
 | 过滤 | `ext==1 && rtr==0 && len>=8 && id==CAN_LIGHT_RX_ID`，否则丢弃；`len` 读取时上限 8 |
 | 错误处理 | ❌ **未实现** EFLG/总线关闭检测与自动重初始化；异常后需重新上电/重新初始化（见 [排查与已知坑.md](排查与已知坑.md)） |
-| 发送 | 无发送代码（`0x18FF2837` 等上报未实现，也不在需求内） |
+| 发送 | 无发送代码；静默模式也不产生 ACK/错误帧（`0x18FF2837` 等上报未实现，也不在需求内） |
 
-> 引脚以 [脚位和功能.md](../脚位和功能.md) 与 `user_config.h` 为准；PB5/PB6/PB7 与 SDK 的 SPI1 默认脚有复用关系，当前按 GPIO 模式使用；若板级启用 SPI1 冲突需调整（见排查篇）。
+> 引脚以 [脚位和功能.md](../脚位和功能.md) 与 `user_config.h` 为准；PB5/PB6/PB7 与 SDK 的 SPI1 默认脚有复用关系，当前按 GPIO 模式使用；若板级启用 SPI1 冲突需调整（见 [排查与已知坑.md](排查与已知坑.md) 的“PB5/PB6/PB7 与 SDK SPI1 默认引脚复用”）。
 
 ---
 
@@ -58,7 +59,7 @@ CAN 数据区固定 8 字节（B1~B8，下表按 1 基编号；数据下标为 `
 | B3 | `[3:0]` | Level（亮度档） | `0~5` 有效；`6~15` 忽略（保持当前档）；`0`=最小维持，不是关灯 |
 | B3 | `[7:4]` | Mode（模式） | `1`=常亮；`2`=呼吸；`3`=渐变；`4`/`5`=占位（整帧忽略）；`0`=保持当前模式；`6~15`=忽略模式字段 |
 | B4 | `[7:0]` | Speed（速度/音频频率） | `0~100` 有效；`>100` 按 100 钳位；`0` 为最慢有效值；仅模式 2/3 使用，模式 1 忽略 |
-| B5 | `[7:0]` | Music（音乐音量） | 当前**不参与**任何灯效（模式 5 占位）；保留解析，待客户确认后再接 |
+| B5 | `[7:0]` | Music（音乐音量） | 解析并保存（`light_state.music`）；当前**不参与**任何灯效（模式 5 占位） |
 | B6 | `[7:0]` | R | 红色分量（仅模式 1~3 使用；模式 4/5 整帧忽略） |
 | B7 | `[7:0]` | G | 绿色分量 |
 | B8 | `[7:0]` | B | 蓝色分量 |
@@ -75,13 +76,13 @@ CAN 数据区固定 8 字节（B1~B8，下表按 1 基编号；数据下标为 `
    - `Area==1` → 允许=1（全开优先，不受角色位影响）；
    - `Area==2` → 允许=0（全关，不受角色位影响）；
    - `Area==0/3` → 允许 = 角色位（BODY 读 B1.6；CHASSIS 读 B1.7；另一个角色位忽略）。
-4. 最终：`state.on = (Power==1) && 请求保持位 && 允许`。
+4. 最终：`light_state.on = (Power==1) && 请求保持位 && 允许`。
 5. 其余字段（非占位帧）照常更新，即使当前被算成关灯：
    - `Mode 1~3` 且与当前不同 → 切换模式；`Mode 0` 保持当前模式；`Mode 6~15` 不改模式；
    - `Level 0~5` → 更新；`6~15` → 忽略；
    - `Speed` → 更新并钳位；
    - `RGB` → 更新（是否显示由当前模式决定）；
-   - `B5` → 当前忽略。
+- `B5` → 解析并保存，当前灯效不使用。
 
 > 例：先用 `Power=1、Request=1、Area=1` 打开，随后发 `Power=1、Request=2、Area=0、body=0` → 保持位不变(=1)，但 Area 走 body=0 → 允许=0 → 关灯。`Area` 与 `Request` 是两套独立逻辑，别混。
 
@@ -94,8 +95,8 @@ CAN 数据区固定 8 字节（B1~B8，下表按 1 基编号；数据下标为 `
 | 模式 `6~15` | 不改模式；同一帧的亮度/RGB/速度仍生效 |
 | 模式 `0` | 不改模式；同一帧的亮度/RGB/速度仍生效 |
 | 模式 `4`/`5` | **整帧忽略**，连 Power/Area 都不看；要关灯请用模式 1/2/3 帧或 `Power=0` |
-| 重复同一帧 | 有效状态不变 → 不重启动画；`light_ctrl_tick()` 用 `seg_sig/seg_speed` 比较 |
-| 改 RGB / 改模式 / 改速度 | 重新配置段并从动画起点开始（`segment_apply()`） |
+| 重复同一帧 | 有效状态不变 → 不重启动画；`light_ctrl_tick()` 用 `seg_signature/seg_speed` 比较 |
+| 改 RGB / 改模式 / 模式 2/3 改速度 | 重新配置段并从动画起点开始（`segment_apply()`）；模式 1 的 B4 被忽略、不重配 |
 | 掉线/超时 | 保持最后状态，不自动灭灯；无超时逻辑 |
 
 ---
@@ -125,9 +126,9 @@ CAN 数据区固定 8 字节（B1~B8，下表按 1 基编号；数据下标为 `
 |---|---|---|
 | 总线 | SIT2515 | RX0/RX1 任一有帧；`CANINTF` 轮询 |
 | 读帧 | `sit2515_poll()` | 先读 `CANINTF`，选 RX0 或 RX1；读 13 字节（SIDH…DLC+D0..D7）；写清标志；组 29 位 ID；解析 ext/rtr/len；data 固定拷 8 字节 |
-| 过滤 | `user_main.c` 的 `can_poll_tick()` | 非扩展/远程/DLC<8/非 `CAN_LIGHT_RX_ID` 丢弃并继续下一帧；每次循环上限见函数 |
+| 过滤 | `user_main.c` 的 `poll_can_frames()` | 非扩展/远程/DLC<8/非 `CAN_LIGHT_RX_ID` 丢弃并继续下一帧；每次循环上限见函数 |
 | 解析 | `can_protocol_parse()` | 长度 <8 返回 0；按位域拆到 `can_light_cmd_t` |
-| 应用 | `light_ctrl_apply()` | 真值表/边界（见上） |
+| 应用 | `light_ctrl_apply()` | 真值表/边界由 `light_ctrl_apply()` 实现 |
 
 当前无接收计数/错误日志打印（初始化时打印一次 `[can] init stat=...`）；排查时靠逻辑分析仪/PCAN 侧回显与实测现象。
 

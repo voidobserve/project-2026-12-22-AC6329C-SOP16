@@ -28,9 +28,11 @@
 #define REG_RXM1EID0 0x27
 
 // SPI 指令字
-#define CMD_RESET  0xC0 // 软复位
-#define CMD_READ   0x03 // 读寄存器
-#define CMD_WRITE  0x02 // 写寄存器
+#define CMD_RESET 0xC0 // 软复位
+#define CMD_READ  0x03 // 读寄存器
+#define CMD_WRITE 0x02 // 写寄存器
+#define CMD_BIT_MODIFY                                                         \
+    0x05                // 位修改：只改指定掩码位，避免覆盖期间新到的 RX 标志
 #define CMD_RD_RX0 0x90 // 从 RX0 首地址连续读
 #define CMD_RD_RX1 0x94 // 从 RX1 首地址连续读
 
@@ -38,6 +40,8 @@
 #define INT_RX0      0x01
 #define INT_RX1      0x02
 #define RXB_CTRL_ALL 0x60 // RXM=11：接收任意有效报文，由软件再按 ID 过滤
+// REQOP/OPMODE=011：Listen-only 静默模式；只接收，不发送（含 ACK/错误帧）
+#define SIT2515_MODE_LISTEN_ONLY 0x60
 
 // 软 SPI 半位延时：GPIO 翻转本身已占若干周期；这里给足 SIT2515 采样余量
 #define SPI_DELAY() delay(1)
@@ -90,58 +94,74 @@ static void pins_init(void)
 
 /**
  * @brief 软 SPI 收发一字节（Mode 0：SCK 空闲低，上升沿采样）
- * @param tx 待发送字节
+ * @param tx_byte 待发送字节
  * @return 同一次时钟采到的字节
  * @note 逐位翻转 GPIO；不依赖硬件 SPI 外设，时序由 SPI_DELAY() 保证
  */
-static u8 spi_transfer(u8 tx)
+static u8 spi_transfer(u8 tx_byte)
 {
-    u8 rx = 0;
-    u8 i;
+    u8 rx_byte = 0;
+    u8 bit_index;
 
-    for (i = 0; i < 8; i++) {
+    for (bit_index = 0; bit_index < 8; bit_index++) {
         gpio_write(USER_CAN_PIN_SCK, 0);
         SPI_DELAY();
-        gpio_write(USER_CAN_PIN_MOSI, (tx & 0x80) ? 1 : 0);
+        gpio_write(USER_CAN_PIN_MOSI, (tx_byte & 0x80) ? 1 : 0);
         SPI_DELAY();
         gpio_write(USER_CAN_PIN_SCK, 1);
         SPI_DELAY();
-        rx = (u8)((rx << 1) | (gpio_read(USER_CAN_PIN_MISO) ? 1 : 0));
-        tx <<= 1;
+        rx_byte = (u8)((rx_byte << 1) | (gpio_read(USER_CAN_PIN_MISO) ? 1 : 0));
+        tx_byte <<= 1;
     }
     gpio_write(USER_CAN_PIN_SCK, 0);
     SPI_DELAY();
-    return rx;
+    return rx_byte;
 }
 
 /**
  * @brief 读一个寄存器
- * @param addr 寄存器地址
+ * @param register_addr 寄存器地址
  * @return 读到的值
  */
-static u8 reg_read(u8 addr)
+static u8 reg_read(u8 register_addr)
 {
-    u8 val;
+    u8 value;
 
     cs_low();
     spi_transfer(CMD_READ);
-    spi_transfer(addr);
-    val = spi_transfer(0);
+    spi_transfer(register_addr);
+    value = spi_transfer(0);
     cs_high();
-    return val;
+    return value;
 }
 
 /**
  * @brief 写一个寄存器
- * @param addr 寄存器地址
- * @param val 待写值
+ * @param register_addr 寄存器地址
+ * @param value 待写值
  */
-static void reg_write(u8 addr, u8 val)
+static void reg_write(u8 register_addr, u8 value)
 {
     cs_low();
     spi_transfer(CMD_WRITE);
-    spi_transfer(addr);
-    spi_transfer(val);
+    spi_transfer(register_addr);
+    spi_transfer(value);
+    cs_high();
+}
+
+/**
+ * @brief 原子清除寄存器中指定掩码位（MCP2515 BIT MODIFY）
+ * @param register_addr 寄存器地址
+ * @param mask 要清 0 的位
+ * @note 读完 RX 缓冲后只清本帧标志；期间另一缓冲新置的标志不会被写回覆盖
+ */
+static void reg_bit_clear(u8 register_addr, u8 mask)
+{
+    cs_low();
+    spi_transfer(CMD_BIT_MODIFY);
+    spi_transfer(register_addr);
+    spi_transfer(mask);
+    spi_transfer(0x00);
     cs_high();
 }
 
@@ -158,30 +178,30 @@ static void reset_chip(void)
 
 /**
  * @brief 从指定 RX 缓冲连续读出 SIDH…DLC+D0..D7
- * @param which 0=RX0，1=RX1
- * @param buf 输出缓冲（至少读 len 字节）
- * @param len 要读的字节数
+ * @param use_rx1 0=RX0，1=RX1
+ * @param rx_buffer 输出缓冲（至少读 length_bytes 字节）
+ * @param length_bytes 要读的字节数
  */
-static void rx_read_buf(u8 which, u8 *buf, u8 len)
+static void rx_read_buf(u8 use_rx1, u8 *rx_buffer, u8 length_bytes)
 {
-    u8 i;
+    u8 byte_index;
 
     cs_low();
-    spi_transfer(which ? CMD_RD_RX1 : CMD_RD_RX0);
-    for (i = 0; i < len; i++) {
-        buf[i] = spi_transfer(0);
+    spi_transfer(use_rx1 ? CMD_RD_RX1 : CMD_RD_RX0);
+    for (byte_index = 0; byte_index < length_bytes; byte_index++) {
+        rx_buffer[byte_index] = spi_transfer(0);
     }
     cs_high();
 }
 
 /**
- * @brief 初始化 SIT2515：引脚、复位、位定时、接收滤波与 Normal 模式
+ * @brief 初始化 SIT2515：引脚、复位、位定时、接收滤波与静默模式
  * @note 只在启动任务调用；8 MHz 晶振下按 CNF1/2/3 配置为 500 kbps；
- *       不配置发送邮箱、不开启中断（驱动只轮询）
+ *       静默模式不发送、不 ACK；不配置发送邮箱、不开启中断（驱动只轮询）
  */
 void sit2515_init(void)
 {
-    u8 stat;
+    u8 status;
 
     pins_init();
     reset_chip();
@@ -205,17 +225,17 @@ void sit2515_init(void)
     reg_write(REG_RXM1EID0, 0x00);
     reg_write(REG_CANINTF, 0x00);
 
-    // Normal 模式：可收 + 链路层 ACK，不发应用帧
-    reg_write(REG_CANCTRL, 0x00);
+    // 静默模式（Listen-only）：只接收，不向总线发送 ACK 或错误帧
+    reg_write(REG_CANCTRL, SIT2515_MODE_LISTEN_ONLY);
     os_time_dly(1);
-    stat = reg_read(REG_CANSTAT);
-    if ((stat & 0xE0) != 0x00) {
-        // 若未进入 Normal，再请求一次并回读（运行期错误恢复未做）
-        reg_write(REG_CANCTRL, 0x00);
+    status = reg_read(REG_CANSTAT);
+    if ((status & 0xE0) != SIT2515_MODE_LISTEN_ONLY) {
+        // 若未进入 Listen-only，再请求一次并回读（运行期错误恢复未做）
+        reg_write(REG_CANCTRL, SIT2515_MODE_LISTEN_ONLY);
         os_time_dly(1);
-        stat = reg_read(REG_CANSTAT);
+        status = reg_read(REG_CANSTAT);
     }
-    printf("[can] init stat=%02x cnf=%02x/%02x/%02x\n", stat,
+    printf("[can] init stat=%02x cnf=%02x/%02x/%02x\n", status,
            reg_read(REG_CNF1), reg_read(REG_CNF2), reg_read(REG_CNF3));
 }
 
@@ -223,38 +243,40 @@ void sit2515_init(void)
  * @brief 从 RX0/RX1 取一帧并清对应接收标志
  * @param frame 输出：帧内容
  * @return 1=取到一帧；0=当前没有待处理帧
- * @note 不按 ID/帧型过滤；读完 RX 缓冲后再清标志，避免清标志后缓冲被覆盖
+ * @note 不按 ID/帧型过滤；读完 RX 缓冲后用 BIT MODIFY 只清本帧标志，
+ *       避免快照写回误清读缓冲期间新到的另一 RX 标志
  */
 u8 sit2515_poll(can_frame_t *frame)
 {
-    u8 intf;
-    u8 flag;
-    u8 buf[13]; // SIDH,SIDL,EID8,EID0,DLC,D0..D7
-    u8 i;
+    u8 interrupt_flags;
+    u8 rx_flag;
+    u8 rx_buffer[13]; // SIDH,SIDL,EID8,EID0,DLC,D0..D7
+    u8 byte_index;
 
-    intf = reg_read(REG_CANINTF);
-    if (intf & INT_RX0) {
-        flag = INT_RX0;
-    } else if (intf & INT_RX1) {
-        flag = INT_RX1;
+    interrupt_flags = reg_read(REG_CANINTF);
+    if (interrupt_flags & INT_RX0) {
+        rx_flag = INT_RX0;
+    } else if (interrupt_flags & INT_RX1) {
+        rx_flag = INT_RX1;
     } else {
         return 0;
     }
 
-    rx_read_buf(flag == INT_RX1, buf, sizeof(buf));
-    reg_write(REG_CANINTF, intf & ~flag);
+    rx_read_buf(rx_flag == INT_RX1, rx_buffer, sizeof(rx_buffer));
+    reg_bit_clear(REG_CANINTF, rx_flag);
 
     // 拼 29 位扩展 ID：SIDH[7:0]→28:21，SIDL[7:5]→20:18，SIDL[1:0]→17:16，EID8/EID0→15:0
-    frame->id = ((u32)buf[0] << 21) | ((u32)(buf[1] & 0xE0) << 13) |
-                ((u32)(buf[1] & 0x03) << 16) | ((u32)buf[2] << 8) | buf[3];
-    frame->ext = (buf[1] & 0x08) ? 1 : 0; // IDE 在 SIDL bit3
-    frame->rtr = (buf[4] & 0x40) ? 1 : 0; // RTR 在 DLC bit6
-    frame->len = buf[4] & 0x0F;           // DLC 低 4 位
+    frame->id = ((u32)rx_buffer[0] << 21) | ((u32)(rx_buffer[1] & 0xE0) << 13) |
+                ((u32)(rx_buffer[1] & 0x03) << 16) | ((u32)rx_buffer[2] << 8) |
+                rx_buffer[3];
+    frame->ext = (rx_buffer[1] & 0x08) ? 1 : 0; // IDE 在 SIDL bit3
+    frame->rtr = (rx_buffer[4] & 0x40) ? 1 : 0; // RTR 在 DLC bit6
+    frame->len = rx_buffer[4] & 0x0F;           // DLC 低 4 位
     if (frame->len > 8) {
         frame->len = 8;
     }
-    for (i = 0; i < 8; i++) {
-        frame->data[i] = buf[5 + i];
+    for (byte_index = 0; byte_index < 8; byte_index++) {
+        frame->data[byte_index] = rx_buffer[5 + byte_index];
     }
     return 1;
 }
