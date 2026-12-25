@@ -42,7 +42,7 @@ static void poll_can_frames(void)
         if (!sit2515_poll(&rx_frame)) {
             break;
         }
-        if (!rx_frame.ext || rx_frame.rtr || rx_frame.len < 8) {
+        if (!rx_frame.ext || rx_frame.rtr || rx_frame.len != 8u) {
             continue;
         }
         if (rx_frame.id != CAN_LIGHT_RX_ID) {
@@ -63,8 +63,12 @@ static void run_app_tick(void)
 {
     poll_can_frames();
     light_ctrl_tick();
-    save_flash_notify(light_ctrl_state());
-    save_flash_tick();
+    if (!light_ctrl_selftest_active()) {
+        // 开机自检 900ms 期间照常收帧更新状态，但不出光也不写 flash；
+        // 结束后再按最新状态通知存盘，避免自检把旧态/中间态写下去。
+        save_flash_notify(light_ctrl_state());
+        save_flash_tick();
+    }
 }
 
 /**

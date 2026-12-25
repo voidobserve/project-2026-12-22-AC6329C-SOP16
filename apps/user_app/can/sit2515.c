@@ -42,6 +42,8 @@
 #define RXB_CTRL_ALL 0x60 // RXM=11：接收任意有效报文，由软件再按 ID 过滤
 // REQOP/OPMODE=011：Listen-only 静默模式；只接收，不发送（含 ACK/错误帧）
 #define SIT2515_MODE_LISTEN_ONLY 0x60
+// REQOP/OPMODE=000：Normal；仅测试变体使用（保留 ACK；本驱动仍不发应用帧）
+#define SIT2515_MODE_NORMAL 0x00
 
 // 软 SPI 半位延时：GPIO 翻转本身已占若干周期；这里给足 SIT2515 采样余量
 #define SPI_DELAY() delay(1)
@@ -225,17 +227,23 @@ void sit2515_init(void)
     reg_write(REG_RXM1EID0, 0x00);
     reg_write(REG_CANINTF, 0x00);
 
-    // 静默模式（Listen-only）：只接收，不向总线发送 ACK 或错误帧
-    reg_write(REG_CANCTRL, SIT2515_MODE_LISTEN_ONLY);
-    os_time_dly(1);
-    status = reg_read(REG_CANSTAT);
-    if ((status & 0xE0) != SIT2515_MODE_LISTEN_ONLY) {
-        // 若未进入 Listen-only，再请求一次并回读（运行期错误恢复未做）
-        reg_write(REG_CANCTRL, SIT2515_MODE_LISTEN_ONLY);
+    // 交付默认 Listen-only；测试宏置 0 时 Normal（保留 ACK，仍不发应用帧）
+    {
+        u8 canctrl = USER_CAN_SILENT_MODE ? SIT2515_MODE_LISTEN_ONLY
+                                          : SIT2515_MODE_NORMAL;
+
+        reg_write(REG_CANCTRL, canctrl);
         os_time_dly(1);
         status = reg_read(REG_CANSTAT);
+        if ((status & 0xE0) != canctrl) {
+            // 若未进入目标模式，再请求一次并回读（运行期错误恢复未做）
+            reg_write(REG_CANCTRL, canctrl);
+            os_time_dly(1);
+            status = reg_read(REG_CANSTAT);
+        }
     }
-    printf("[can] init stat=%02x cnf=%02x/%02x/%02x\n", status,
+    printf("[can] init stat=%02x mode=%s cnf=%02x/%02x/%02x\n", status,
+           USER_CAN_SILENT_MODE ? "listen" : "TEST-NORMAL-ACK",
            reg_read(REG_CNF1), reg_read(REG_CNF2), reg_read(REG_CNF3));
 }
 
@@ -271,10 +279,8 @@ u8 sit2515_poll(can_frame_t *frame)
                 rx_buffer[3];
     frame->ext = (rx_buffer[1] & 0x08) ? 1 : 0; // IDE 在 SIDL bit3
     frame->rtr = (rx_buffer[4] & 0x40) ? 1 : 0; // RTR 在 DLC bit6
-    frame->len = rx_buffer[4] & 0x0F;           // DLC 低 4 位
-    if (frame->len > 8) {
-        frame->len = 8;
-    }
+    frame->len =
+        rx_buffer[4] & 0x0F; // 原始 DLC（0~15）；由调用方按协议严格判 8
     for (byte_index = 0; byte_index < 8; byte_index++) {
         frame->data[byte_index] = rx_buffer[5 + byte_index];
     }

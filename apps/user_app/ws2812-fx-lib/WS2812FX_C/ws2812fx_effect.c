@@ -3921,6 +3921,9 @@ u16 colorful_lights_jump(void)
     return _seg->speed;
 }
 
+/* 渐变每两个相邻颜色之间的过渡步数；完整一轮 = 颜色数 × 本值 */
+#define COLORFUL_GRADUAL_STEPS_PER_TRANSITION 64u
+
 /**
  * @brief 七彩灯渐变
  *
@@ -4103,52 +4106,39 @@ u16 colorful_lights_gradual(void)
 
 #endif
 
-    /* 同上：渐变状态必须按段独立。4 颗灯可能同时跑渐变，用函数级 static
-       会让颜色索引/两端颜色互相踩，换一颗灯的模式时其他灯跳色。 */
-    static uint8_t index[LED_SEG_NUM];
-    static uint32_t cur_color[LED_SEG_NUM];
-    static uint32_t dest_color[LED_SEG_NUM];
-    u8 seg = WS2812FX_current_seg_index();
-    int lum = _seg_rt->counter_mode_step;
-    if (lum > 255)
+    /* 渐变不再缓存颜色副本：每拍按“相位 + _seg->colors[]”现算两端颜色。
+       这样同模式改 RGB 只更新颜色池、保留 counter_mode_step 相位，过渡不重头；
+       各段状态都在 _seg_rt 里，无需函数级 static，也不会多灯互踩。 */
+    u8 color_count = _seg->c_n ? _seg->c_n : 1;
+    u32 phase_steps = (u32)color_count * COLORFUL_GRADUAL_STEPS_PER_TRANSITION;
+    u32 phase = _seg_rt->counter_mode_step;
+    u8 color_index;
+    u16 blend_step;
+    u8 blend;
+    u32 color;
+
+    if (phase >= phase_steps)
     {
-        lum = 511 - lum; // lum = 0 -> 255 -> 0
+        phase = 0;
+        _seg_rt->counter_mode_step = 0;
     }
 
-    if (_seg_rt->aux_param == 0)
-    {
-        _seg_rt->aux_param = 1;
-        index[seg] = 0;
-        dest_color[seg] = _seg->colors[index[seg]]; // index == 0，目标颜色
-        index[seg]++;
-        cur_color[seg] = _seg->colors[index[seg]]; // index == 1 起始颜色
-    }
-
-    uint32_t color = WS2812FX_color_blend(dest_color[seg], cur_color[seg], lum);
-
+    color_index = (u8)(phase / COLORFUL_GRADUAL_STEPS_PER_TRANSITION);
+    blend_step = (u16)(phase % COLORFUL_GRADUAL_STEPS_PER_TRANSITION);
+    blend = (u8)((blend_step * 255u) /
+                 (COLORFUL_GRADUAL_STEPS_PER_TRANSITION - 1u));
+    color = WS2812FX_color_blend(
+        _seg->colors[color_index % color_count],
+        _seg->colors[(color_index + 1u) % color_count], blend);
     Adafruit_NeoPixel_fill(color, _seg->start, _seg_len);
 
-    if (_seg_rt->counter_mode_step == 256)
-    {
-        index[seg]++;
-        index[seg] %= _seg->c_n;
-        dest_color[seg] = _seg->colors[index[seg]];
-    }
-
     _seg_rt->counter_mode_step++;
-    if (_seg_rt->counter_mode_step > 511)
+    if (_seg_rt->counter_mode_step >= phase_steps)
     {
         _seg_rt->counter_mode_step = 0;
-        index[seg]++;
-        index[seg] %= _seg->c_n;
-        cur_color[seg] = _seg->colors[index[seg]];
-
         SET_CYCLE;
     }
-    // return (_seg->speed / 5);
-    // return (_seg->speed / 5);
-    // return (_seg->speed / 10);
-    return (_seg->speed / 100); // _seg->speed范围在 200 ~ 5000 时，用这个计算速度
+    return (_seg->speed / 100);
 }
 
 /**
@@ -4215,6 +4205,18 @@ u16 colorful_lights_breathing(void)
         brightness[seg] = 0;
         temp_step[seg] = 0;
         // Adafruit_NeoPixel_fill(BLACK, _seg->start, _seg_len);
+    }
+
+    /* 同模式改色时颜色池已原地更新：每拍刷新目标色，保留当前亮度/步长相位 */
+    {
+        u8 color_count = _seg->c_n ? _seg->c_n : 1;
+        u8 color_index = _seg_rt->aux_param;
+
+        if (color_index >= color_count)
+        {
+            color_index = 0;
+        }
+        dest_color[seg] = _seg->colors[color_index];
     }
 
     temp_step[seg] += step;

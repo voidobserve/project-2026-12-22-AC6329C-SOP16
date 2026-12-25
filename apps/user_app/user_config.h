@@ -40,11 +40,23 @@
 #define USER_CAN_PIN_MOSI IO_PORTB_07 // 主出从入（接 SIT2515 SI）
 #define USER_CAN_PIN_MISO IO_PORTB_05 // 主入从出（接 SIT2515 SO，输入上拉）
 
-// 产品角色：BODY 读 B1.6；CHASSIS 读 B1.7；真值表见 docs/CAN协议.md
+// CAN 工作模式：1=交付静默 Listen-only（不 ACK）；0=测试 Normal（保留 ACK，仍不发应用帧）
+#ifndef USER_CAN_SILENT_MODE
+#define USER_CAN_SILENT_MODE 0
+#endif
+#if (USER_CAN_SILENT_MODE != 0) && (USER_CAN_SILENT_MODE != 1)
+#error "USER_CAN_SILENT_MODE must be 0 or 1"
+#endif
 
-#define USER_LAMP_ROLE_BODY    0 // 身体灯
-#define USER_LAMP_ROLE_CHASSIS 1 // 底盘灯
-#define USER_LAMP_ROLE         USER_LAMP_ROLE_BODY
+// 灯控：默认速度、声控超时/节拍与开机自检（时长/亮度参数见 light/light_ctrl.c）
+#define USER_LIGHT_DEFAULT_SPEED                                               \
+    100 // 非声控恢复且未收到 B4 时的默认速度（0~100）
+#define USER_LIGHT_SOUND_TIMEOUT_MS 1000 // mode5 无有效数据超时，超时只门控输出
+#define USER_LIGHT_SOUND_BEAT_SLOW_MS 1600 // B4=0 时的一拍时长（ms）
+#define USER_LIGHT_SOUND_BEAT_FAST_MS 200  // B4=100 时的一拍时长（ms）
+#define USER_LIGHT_SELFTEST_STEP_MS   300  // 开机自检每种颜色的时长（ms）
+
+// 产品角色：B1.7 底盘位全设备/全模式忽略，仅 BODY（B1.6）
 
 // 低功耗开关：1=允许芯片进入低功耗；0=不进入低功耗（当前产品不需要低功耗）
 #define USER_LOWPOWER_ENABLE 0

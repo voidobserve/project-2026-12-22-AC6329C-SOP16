@@ -10,15 +10,15 @@
 /**
  * @brief 把 CAN 的 8 字节数据区按位域拆成命令结构
  * @param payload CAN 数据区首地址
- * @param length_bytes 数据长度（少于 8 字节直接失败）
+ * @param length_bytes 数据长度（DLC 必须严格等于 8）
  * @param command 输出：解析结果
- * @return 1=解析成功；0=长度不足
- * @note 只拆位域；真值表与占位模式判定在 light_ctrl_apply()
+ * @return 1=解析成功；0=长度不是 8
+ * @note 只拆位域；真值表与模式判定在 light_ctrl_apply()
  */
 u8 can_protocol_parse(const u8 *payload, u8 length_bytes,
                       can_light_cmd_t *command)
 {
-    if (length_bytes < 8) {
+    if (length_bytes != 8u) {
         return 0;
     }
 

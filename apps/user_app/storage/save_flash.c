@@ -13,7 +13,7 @@
 #define LIGHT_SAVE_MAGIC                                                       \
     0x4C535431u // 记录魔数（"LST1"），区分本记录与旧/空白数据
 #define LIGHT_SAVE_VERSION                                                     \
-    1 // 记录布局/语义版本；改字段必须递增，旧记录会回白灯
+    2 // v2：去 B4/B5；只存 on/mode/level/RGB（旧 v1 记录回白灯）
 #define LIGHT_SAVE_FLAG_ON 0x01 // flags bit0：当前是否亮
 
 // 紧凑布局：此结构就是持久化格式；改字段/顺序要同步 state_to_record/record_valid 与版本号
@@ -24,12 +24,10 @@ typedef struct
     u8 version;     // LIGHT_SAVE_VERSION
     u8 len;         // 必须等于 sizeof(light_save_t)
     u8 flags;       // 仅 bit0 有效（亮/灭）
-    u8 mode;        // 只允许 1/2/3（占位模式不落盘）
+    u8 mode;        // 只允许 1/2/3/5（Mode4 不落盘）
     u8 level;       // 0~5
     u8 rgb[3];      // R/G/B
-    u8 speed;       // 0~100（模式 1 时也保存）
-    u8 music;       // 0~255（保留；当前灯效不用）
-    u8 reserved[4]; // 填 0，为将来扩展预留
+    u8 reserved[4]; // B4/B5 不落盘；保留填 0，为将来扩展预留
     u16 crc16;      // 前面所有字节的 CRC16
 } light_save_t;
 #pragma pack()
@@ -78,8 +76,6 @@ static void state_to_record(const light_state_t *light_state,
     record->rgb[0] = light_state->rgb[0];
     record->rgb[1] = light_state->rgb[1];
     record->rgb[2] = light_state->rgb[2];
-    record->speed = light_state->speed;
-    record->music = light_state->music;
     record->crc16 = CRC16(record, sizeof(*record) - sizeof(record->crc16));
 }
 
@@ -99,8 +95,9 @@ static void record_to_state(const light_save_t *record,
     light_state->rgb[0] = record->rgb[0];
     light_state->rgb[1] = record->rgb[1];
     light_state->rgb[2] = record->rgb[2];
-    light_state->speed = record->speed;
-    light_state->music = record->music;
+    // B4/B5 不存盘：恢复后为空/默认；非声控使用默认速度，mode5 等新数据
+    light_state->speed = USER_LIGHT_DEFAULT_SPEED;
+    light_state->music = 0;
 }
 
 /**
@@ -108,7 +105,7 @@ static void record_to_state(const light_save_t *record,
  * @param record 待校验记录（只读）
  * @param read_length_bytes syscfg_read() 返回的实际读取长度
  * @return 1=有效；0=无效（调用方回退白灯）
- * @note 占位模式 4/5 与越界字段一律判无效；旧版本记录也判无效
+ * @note Mode4 与越界字段判无效；旧版本记录也判无效（回默认白灯）
  */
 static u8 record_valid(const light_save_t *record, int read_length_bytes)
 {
@@ -126,7 +123,7 @@ static u8 record_valid(const light_save_t *record, int read_length_bytes)
     if (!LIGHT_MODE_IS_SUPPORTED(record->mode)) {
         return 0;
     }
-    if (record->level > 5 || record->speed > 100) {
+    if (record->level > 5) {
         return 0;
     }
     return record->crc16 ==
