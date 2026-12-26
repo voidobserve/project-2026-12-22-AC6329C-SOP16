@@ -1,6 +1,6 @@
 /**
  * @file    save_flash.h
- * @brief   掉电记忆：生效灯态的 syscfg 读写与防抖落盘接口
+ * @brief   掉电记忆与产品身份：灯态落盘、蓝牙名默认覆盖接口
  * @depend  light/light_ctrl.h
  */
 
@@ -44,5 +44,12 @@ void save_flash_notify(const light_state_t *light_state);
  * @note 只在任务上下文调用；写失败保留脏标记并回退计时后重试
  */
 void save_flash_tick(void);
+
+/**
+ * @brief 按完整蓝牙名/schema/构建戳应用出厂蓝牙名：首次启动或升级后重写 CFG_BT_NAME 并同步运行时名
+ * @note 必须在 cfg_file_parse() 之后、BLE 初始化之前（app_main 的 start_app 前）调用；
+ *       升级戳保存完整 USER_CFG_BT_NAME（32B 零填充）；名称/schema/构建戳任一变化即触发覆盖。
+ */
+void save_flash_bt_name_init(void);
 
 #endif /* __SAVE_FLASH_H__ */

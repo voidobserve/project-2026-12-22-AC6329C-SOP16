@@ -2,8 +2,8 @@
 
 > 本文是当前协议口径（帧格式、位域、指令处理、模式 5 声控、上电自检、示例帧）的唯一事实源；实现入口：`can_protocol.c/.h`、`sit2515.c`、`light_ctrl.c/.h`、`save_flash.c`。
 > 依据：客户原协议（2025-05-14）+ 2026-11-30《协议细节回复》（261130）+ 2026-12-24 讨论确认；客户未明确/内部约定标 ❓。
-> 更新：2026-12-25。状态：✅ 代码已实现（2026-12-24 固件；2026-12-25 11:41 动画相位修复（A1）；2026-12-25 同步文档）；❓ 内部约定/客户文档未明确；🚧 用户暂缓（范围差距）；⚠️ 未实机验证或已知限制。
-> 验证边界：本文“已实现”指当前工作区代码与构建，**不等于实机验证**。除 2026-12-23 用户在“静默/新功能之前版本（Normal+ACK）”上确认的模式 1~3、50ms 重复帧、掉电保存（保持当前模式）外，Mode 5、上电自检、严格 DLC、新真值表、存盘 v2、静默/测试 ACK 变体、动画相位修复（A1）均**未烧录、未上板**；最近构建为离线打包（`Device offline`）。当前工作区 `USER_CAN_SILENT_MODE` 暂为 0（测试 ACK），交付前必须改回 1 重建。
+> 更新：2026-12-26（12-25 最终方案；12-26 实测与默认态同步）。状态：✅ 代码已实现（2026-12-24 固件；2026-12-25 11:41 动画相位修复（A1）；12-25 最终方案：默认 `ac632n_spp_and_le` 即 SPP_AND_LE/BLE 测试盒固件，蓝牙名支持固件默认覆盖（完整蓝牙名/schema/构建戳）与 cfg_tool 初始值；均非协议改动，见 [程序框架.md](程序框架.md)）；❓ 内部约定/客户文档未明确；🚧 用户暂缓（范围差距）；⚠️ 待逐项确认/未实测。
+> 验证边界：本文“已实现”指当前代码与配置，**不等于逐项实机通过**。12-23 旧版实机只确认“静默/新功能之前 Normal+ACK 旧版”的模式 1~3、50ms 重复帧、掉电保存；12-25 用户用 USB-CAN 工具 + 电脑实测反馈“除流水（Mode 4，暂缓）外功能基本上都可以了”，但**未逐项列明、未确认版本/配置**，Mode 5、自检、严格 DLC、新真值表、存盘 v2、静默/测试 ACK、A1 的逐项结论仍待确认。**12-26 用户口述实测（测试期临时构建：默认色临时红 + `USER_CFG_BT_NAME` 临时改为新名；当前 `USER_CAN_SILENT_MODE=0` ACK 构建；非 14:50 最终包）：BLE 测试盒升级主链路通过、只改名称重编后升级名称旧→新且功能正常、OTA 后回新构建默认色（测试期红）/灯态回默认（同文件再次升级与不同构建均验证）；临时红构建验证新默认状态在 OTA 后生效，随后恢复默认白，当前最终 14:50 为默认白 + 当前 BT 名，尚未重新烧录/复测**。⏳ 未测：宏 1 交付构建升级、升级中断电/异常断开/重试与 USB 恢复、旧 32B 戳/旧记录保留 VM 升级专项、写失败重试、长名字 `(BLE)`、其它产品默认项。当前工作区 `USER_CAN_SILENT_MODE` 暂为 0（测试 ACK），交付前必须改回 1 重建。
 
 ---
 
@@ -31,7 +31,7 @@ R/G/B 三路模拟 PWM
 - **DLC**：Data Length Code（数据长度码），CAN 帧中表示数据区字节数。客户约定 **DLC=8**；本机**严格 `len==8`**：`sit2515_poll()` 保留原始 DLC（0~15），`poll_can_frames()` 与 `can_protocol_parse()` 都拒绝不等于 8 的帧，0~7、9~15 都不再接受（不钳位）。
 - **反馈**：原协议的灯→车机 `0x18FF2837` 反馈帧（200ms、灭灯后回传 3 帧）已由 261130 回复取消；不实现、不发送。
 - **模式**：1=常亮、2=呼吸、3=渐变、4=流水（🚧 用户暂缓，整帧忽略）、5=声控/律动（✅ 已实现）；模式 0/6~15 为内部约定。
-- **上电**：每次上电先自检 R→G→B（每色 `USER_LIGHT_SELFTEST_STEP_MS`，满亮 `USER_LED_BRIGHTNESS_FULL`），再切回当前状态；首次无有效记录 → 自检后白灯常亮；上次保存为关灯 → 自检后保持关灯；保存为 Mode 5 → 自检后因无数据黑灯。自检期间 CAN 照常收帧并更新状态，但只输出自检色、暂停存盘通知/写 flash。上电自检/默认白灯/掉电记忆是用户新增要求，不是客户文档条款。
+- **上电**：每次上电先自检 R→G→B（每色 `USER_LIGHT_SELFTEST_STEP_MS`，满亮 `USER_LED_BRIGHTNESS_FULL`），再切回当前状态；首次无有效记录 → 自检后白灯常亮；上次保存为关灯 → 自检后保持关灯；保存为 Mode 5 → 自检后因无数据黑灯。自检期间 CAN 照常收帧并更新状态，但只输出自检色、暂停存盘通知/写 flash。上电自检/白灯/掉电记忆是用户新增要求，不是客户文档条款。
 - **无效/未定义值**：Power=2/3、Mode=4 → 整帧忽略；其余未定义/Reserved 字段值 → 该字段不处理、保持原值（字段级，不是整帧忽略）。
 - **静默/ACK**：交付默认 `USER_CAN_SILENT_MODE=1`（Listen-only，不 ACK/错误帧）；测试变体 `0`（Normal+ACK，仅测试，仍不发应用帧）。宏支持 `-D` 覆盖、`#error` 检查；交付前必须为 1。
 - **终端电阻**：客户要求本节点不带 120Ω（终端在线束两端）；**当前样机/旧板 R5=120Ω 实贴，联调/交付前要拆掉或确认 DNP**，尚未解决（HW-001）。客户已改板，脚位和功能不变，软件按原脚位/功能，不做处理。
@@ -54,9 +54,9 @@ R/G/B 三路模拟 PWM
 | 过滤 | 已实现：`ext==1 && rtr==0 && len==8 && id==CAN_LIGHT_RX_ID`；不满足的帧丢弃并继续处理后续帧；不启用硬件验收滤波 |
 | 错误处理 | ⚠️ 未实现 EFLG/Bus-Off 检测与自动重初始化；无接收/错误计数、无运行期日志；异常后需重新上电/初始化 |
 | 发送 | 无发送代码；静默模式也不产生 ACK/错误帧；原 `0x18FF2837` 反馈已取消 |
-| 测试变体 | 宏 `USER_CAN_SILENT_MODE`（`user_config.h`）：交付默认 `1` = Listen-only；`0` = Normal+ACK（仅测试）。支持构建参数 `-DUSER_CAN_SILENT_MODE=0/1` 覆盖；取值不是 0/1 时 `#error`；启动日志打印模式；两种变体都已构建过（当前 `app.bin` 66,312B、`update.ufw` 309,408B）。 |
+| 测试变体 | 宏 `USER_CAN_SILENT_MODE`（`user_config.h`）：交付默认 `1` = Listen-only；`0` = Normal+ACK（仅测试）。支持构建参数 `-DUSER_CAN_SILENT_MODE=0/1` 覆盖；取值不是 0/1 时 `#error`；启动日志打印模式；12-24 旧配置（idle/无 BLE）两变体构建过；**当前 14:50 工作区构建（宏 0、TEST-NORMAL-ACK；`app.bin` 124,208B、`sdk.elf` 1,960,936B、`update.ufw` 366,752B、`jl_isd.fw` 366,560B）为当前最终构建，当前 `cpu/bd19/tools/` 即该构建**；12-25 临时副本只作历史（宏 0），当前 `tools/` 不是旧产物；交付静默宏 1 需重建并复核。 |
 
-> **当前工作区/构建（2026-12-25）**：`user_config.h` 的 `USER_CAN_SILENT_MODE` 暂为 **0**（测试 ACK 变体），当前 `update.ufw` 是 Normal+ACK 测试版；**交付前必须改回 1 并重建**。12-24 16:35 默认静默版构建 exit 0（当时 `app.bin` 66,280B / `update.ufw` 309,408B），测试 ACK 变体也构建过；12-25 11:41 以宏 0 构建动画相位修复（A1）exit 0，当前 `app.bin` 66,312B / `update.ufw` 309,408B（`sdk.elf` 11:41:19）；这些构建均因设备离线只打包（`Device offline`），未烧录、未上板；动画修复仅编译+代码审阅。完整测试顺序见 [调试手册.md](调试手册.md)。
+> **当前工作区/构建（2026-12-26 14:50，构建戳 14:50:16）**：`user_config.h` 的 `USER_CAN_SILENT_MODE` 暂为 **0**（测试 ACK 变体）；**交付前必须改回 1 并重建**。当前工作区 `cpu/bd19/tools/` 已是 12-26 14:50 构建：`app.bin` 124,208B、`sdk.elf` 1,960,936B、`update.ufw` 366,752B、`jl_isd.fw` 366,560B（256K、VM 8K、SPP_AND_LE/BLE 测试盒、单备份）；当前默认色白灯（测试期间曾临时改红，随后恢复白）。旧 12-25 前产物无完整蓝牙名/升级戳逻辑，不能用于验证；当前工作区已是 14:50 构建。测试盒升级/蓝牙名见 [程序框架.md](程序框架.md) 与 [调试手册.md](调试手册.md)；协议/帧格式/位域不变。完整测试顺序见 [调试手册.md](调试手册.md)。
 
 ---
 
@@ -170,7 +170,7 @@ CAN 数据区固定 8 字节（B1~B8，1 基编号；`payload[0..7]`），Intel 
 
 ## 5. 声控/律动模式（Mode 5）
 
-> 状态：✅ 已实现（2026-12-24 固件，2026-12-25 同步文档）；⚠️ 未实机验证。实现入口：`light_ctrl.c` 的 `sound_tick()`、`light_ctrl_apply()`；参数宏见 `user_config.h` 的 `USER_LIGHT_SOUND_*`。
+> 状态：✅ 已实现（2026-12-24 固件，2026-12-25 同步文档）；⚠️ 用户 12-25 总体反馈基本可（未逐项/未确认版本），逐项待确认。实现入口：`light_ctrl.c` 的 `sound_tick()`、`light_ctrl_apply()`；参数宏见 `user_config.h` 的 `USER_LIGHT_SOUND_*`。
 
 ### 5.1 输入与有效数据帧
 
@@ -207,17 +207,17 @@ CAN 数据区固定 8 字节（B1~B8，1 基编号；`payload[0..7]`），Intel 
 
 ## 6. 上电自检与默认状态
 
-> 重要：**上电自检、首次上电默认白灯、掉电记忆/Mode 5 无数据黑灯是用户新增要求/内部口径，不是客户三份文档的要求**（客户原协议/回复/规格书均无“上电自检”条款）。
+> 重要：**上电自检、首次上电白灯、掉电记忆/Mode 5 无数据黑灯是用户新增要求/内部口径，不是客户三份文档的要求**（客户原协议/回复/规格书均无“上电自检”条款）。
 
 - **每次上电都自检**（不是只在首次或软开机）：R → G → B 纯色，顺序固定；每色 `USER_LIGHT_SELFTEST_STEP_MS`，自检窗口 = 3 × 该宏（按 `USER_TICK_MS` 节拍；不要求严格到毫秒）。
 - **自检亮度满亮**：`selftest_tick()` 直接调用 `rgb_pwm_set_rgb_scale(..., USER_LED_BRIGHTNESS_FULL)`，**绕过 `on` 与 B3 亮度映射**，不使用 `light_ctrl_output_scale()`；不修改原亮度映射。
-- **独立输出、不与正常路径同拍**：`light_ctrl_init()` 在首次 tick 前就置 `selftest_active=1`，避免默认白灯先闪一帧；`light_ctrl_tick()` 检测到自检后调用 `selftest_tick()` 并 **return**，不调用 `WS2812FX_service()/ws281x_show()`，也不走 `sound_tick()`。自检结束时清 `seg_valid`/`seg_scale_valid`，下一拍按当前状态重新配段/出光。
+- **独立输出、不与正常路径同拍**：`light_ctrl_init()` 在首次 tick 前就置 `selftest_active=1`，避免白灯先闪一帧；`light_ctrl_tick()` 检测到自检后调用 `selftest_tick()` 并 **return**，不调用 `WS2812FX_service()/ws281x_show()`，也不走 `sound_tick()`。自检结束时清 `seg_valid`/`seg_scale_valid`，下一拍按当前状态重新配段/出光。
 - **自检期间 CAN 照常**：`user_main.c` 的 `run_app_tick()` 仍先 `poll_can_frames()` + `light_ctrl_apply()` 更新状态（可切模式/改亮度/改 RGB/写 B4/B5），但输出保持 R/G/B 自检色；`light_ctrl_selftest_active()` 为真时**跳过 `save_flash_notify()`/`save_flash_tick()`**，自检期间不写 flash（OTA 复位后的无效记录在自检前已处理）。自检结束后按最新状态输出并恢复存盘通知。
 - **Mode 5 计时在自检期间照走**：`mode5_age_ms` 的累加在自检判断之前；自检期间没有有效数据则结束后可能已超时黑灯，自检期间有数据则按最近数据计时。
 - **自检结束后**：
-  - 无有效记录（首次/全擦/旧 v1/CRC 失败）→ 默认白灯常亮满档（`light_ctrl_default_state()`：白 RGB、Mode 1、默认亮度百分比、`USER_LIGHT_DEFAULT_SPEED`、`music=0`）；
+  - 无有效记录（首次/全擦/旧 v1/CRC 失败）→ 白灯常亮满档（`light_ctrl_default_state()`：白灯、Mode 1、默认亮度百分比、`USER_LIGHT_DEFAULT_SPEED`、`music=0`）；
   - 有有效记录 → 恢复上次 `on/mode/level/RGB`（含上次关灯、Mode 5）；**上次保存为关灯 → 自检后仍关灯**（自检仍然先跑）；保存为 Mode 5 → 自检后黑灯（无 B4/B5 数据），直到有效数据；
-  - 刚 OTA 成功 → `save_flash_invalidate()` 使记录无效 → 自检后白灯（未实机验证）。
+- 刚 OTA 成功 → `save_flash_invalidate()` 使记录无效 → 自检后回新构建默认色（当前白；测试期临时红→红）；**12-26 实测（测试期临时构建、当前 ACK 构建）：同文件再次升级与不同构建升级均回新构建默认色（测试期红）并重置灯态；与完整蓝牙名/升级戳无关；之后不再打印 `[cfg]` 仍可重置；测试期间临时红构建验证新默认状态生效后恢复白，当前默认白**。默认固件含 BLE 测试盒通道，`CONFIG_APP_OTA_ENABLE=0` 只关 RCSP/JL-OTA。
 - **亮度映射（正常灯效，Mode 1~3）**：`brightness_scale_from_level()` 把 B3 档 0~5 映射为亮度百分比，再经 `rgb_pwm_brightness_scale()` 得到输出系数；0 档走 `USER_LED_BRIGHTNESS_MIN`（最小维持），非 0 档线性到 `USER_LED_BRIGHTNESS_FULL`（上限 `USER_LED_BRIGHTNESS_MAX_PERCENT`）。自检直接使用 `USER_LED_BRIGHTNESS_FULL`，不改变该映射；Mode 5 的 B5 系数也不经过该映射。具体数值/曲线见函数与 `user_config.h` 宏。
 - 具体上电现象与验收步骤见 [调试手册.md](调试手册.md)；存盘/恢复细节见 [存盘与上下电行为.md](存盘与上下电行为.md)。
 
@@ -274,22 +274,23 @@ CAN 数据区固定 8 字节（B1~B8，1 基编号；`payload[0..7]`），Intel 
 - ✅ **新真值表**：Power=2/3 整帧忽略；Power==1 时 Request 有效（0/1/2/3）；Area/body 锁存（Area=1 全开、2 全关、0→body、3 保持；body=0 保持、不回退）；显式 Power=0/Request=0 优先；
 - ✅ **字段级忽略**：Mode 0/6~15、Level 6~15、B4>100 保持原值（不钳位）；B5 仅声控生效；B4 非声控=动画速度、默认 `USER_LIGHT_DEFAULT_SPEED`、>100 忽略；
 - ✅ **底盘位**：全设备/全模式忽略，`USER_LAMP_ROLE`/`CHASSIS` 宏与分支已删除；
-- ✅ **存盘 v2**：固定 18 字节（`sizeof(light_save_t)`，`#pragma pack(1)`；magic/version=2/len/flags/mode/level/rgb[3]/reserved[4]/crc16；去掉 speed/music）；mode 白名单 1/2/3/5；旧 v1 记录校验失败 → 回默认白灯；恢复 `speed=USER_LIGHT_DEFAULT_SPEED`、`music=0`；
-- ✅ **`USER_CAN_SILENT_MODE`**：1=交付 Listen-only（`stat=60`、`mode=listen`）；0=测试 Normal+ACK（`stat=00`、`mode=TEST-NORMAL-ACK`）；支持 `-D` 覆盖、`#error` 检查；两种变体均构建通过；
-- ✅ **动画相位修复（A1，12-25 11:41 构建）**：同模式改 RGB / Mode 2/3 改 B4 走 `segment_update()`：仅更新 `colors[]`/段速度，Mode 1 静态额外 `WS2812FX_trigger()` 立即重画，Mode 2/3 不 trigger、由下一次自然 service 消费；保留呼吸/渐变相位、不覆盖 B4 节拍；仅模式切换、关灯再开、自检结束用 `segment_apply()`（configure + `WS2812FX_resetSegmentRuntime(0)`）完整复位；`seg_mode` 跟踪已应用模式；`colorful_lights_gradual()` 改无静态颜色缓存的相位取色，色池为当前色与内部固定色交替（当前色位于每个过渡的一端；`color_count`/`colors[]` 见 `segment_configure()`），每段步数由 `COLORFUL_GRADUAL_STEPS_PER_TRANSITION` 控制，整轮步数=颜色数×该宏；改色瞬间可能轻微跳色；**仅编译+代码审阅，未上板**；
+- ✅ **存盘 v2**：固定 18 字节（`sizeof(light_save_t)`，`#pragma pack(1)`；magic/version=2/len/flags/mode/level/rgb[3]/reserved[4]/crc16；去掉 speed/music）；mode 白名单 1/2/3/5；旧 v1 记录校验失败 → 回白灯；恢复 `speed=USER_LIGHT_DEFAULT_SPEED`、`music=0`；
+- ✅ **`USER_CAN_SILENT_MODE`**：1=交付 Listen-only（`stat=60`、`mode=listen`）；0=测试 Normal+ACK（`stat=00`、`mode=TEST-NORMAL-ACK`）；支持 `-D` 覆盖、`#error` 检查；12-24 旧配置两变体构建通过；12-25 历史临时副本仅构建宏 0（历史，不作为当前产物）；当前 14:50 工作区构建为宏 0；宏 1 待重建并复核；
+- ✅ **动画相位修复（A1，12-25 11:41 构建）**：同模式改 RGB / Mode 2/3 改 B4 走 `segment_update()`：仅更新 `colors[]`/段速度，Mode 1 静态额外 `WS2812FX_trigger()` 立即重画，Mode 2/3 不 trigger、由下一次自然 service 消费；保留呼吸/渐变相位、不覆盖 B4 节拍；仅模式切换、关灯再开、自检结束用 `segment_apply()`（configure + `WS2812FX_resetSegmentRuntime(0)`）完整复位；`seg_mode` 跟踪已应用模式；`colorful_lights_gradual()` 改无静态颜色缓存的相位取色，色池为当前色与内部固定色交替（当前色位于每个过渡的一端；`color_count`/`colors[]` 见 `segment_configure()`），每段步数由 `COLORFUL_GRADUAL_STEPS_PER_TRANSITION` 控制，整轮步数=颜色数×该宏；改色瞬间可能轻微跳色；**用户 12-25 总体反馈基本可（未逐项/未确认版本），专项验收仍待确认**；
 - 🚧 **Mode 4 流水**：按用户此前决定继续整帧忽略（客户 C6/C7.3 有要求，属范围差距；未展开）。
 
 **仍未做 / 未验证 / 待确认**
 
-- ⚠️ **新功能未烧录、未上板**：12-24 的默认静默版与测试 ACK 变体、12-25 11:41 的动画修复构建都只是构建成功，构建日志为 `Device offline`；Mode 5、自检、严格 DLC、新真值表、存盘 v2、静默/ACK 变体、动画相位修复（A1）均未实机验证。12-23 用户的实机确认只覆盖**静默/新功能之前版本（Normal+ACK）**的模式 1~3、50ms 重复帧、掉电保存（保持当前模式）。
+- ⚠️ **逐项实机确认待补**：12-23 用户实机只覆盖**静默/新功能之前版本（Normal+ACK）**的模式 1~3、50ms 重复帧、掉电保存；12-25 用户 USB-CAN + 电脑反馈“除 Mode 4 外基本可以”，但未逐项列明、未确认版本/配置，Mode 5、自检、严格 DLC、新真值表、存盘 v2、静默/ACK 变体、A1 的逐项结论仍待确认，不能把验收矩阵全部标通过。
+- ⚠️ **默认即蓝牙测试盒固件（非协议改动）**：`ac632n_spp_and_le` 默认 SPP_AND_LE/BLE（`CONFIG_APP_SPP_LE=1`、`CONFIG_APP_IDLE=0`、`CONFIG_APP_MULTI=0`、BLE=1/EDR=0、`CONFIG_APP_OTA_ENABLE=0` 只关 RCSP/JL-OTA，测试盒走 `testbox_update.c` BLE 通道）、256K/VM 8K/单备份、`update.ufw` 366,752B；蓝牙名支持固件默认覆盖（产品身份=完整蓝牙名+schema+构建戳；`USER_CFG_SCHEMA_VER`/`USER_CFG_BUILD_STAMP`/`USER_CFG_BT_NAME` 首启写 VM+`bt_set_local_name`，同构建后续沿用 VM 名；换产品只改 `USER_CFG_BT_NAME` 重编；`cfg_tool.bin` 仅初始/旧值；广播追加 `(BLE)`，`update.ufw` 不含 cfg_tool/蓝牙名配置）；**12-26 实测（测试期临时构建、当前 ACK 构建）：BLE 测试盒升级主链路通过、只改名称重编后名称旧→新、OTA 后回新构建默认色（测试期红）/灯态回默认（同文件与不同构建均验证）**；最终 14:50 白/当前名包尚未重新烧录/复测；⏳ 未测：宏 1 交付构建升级、升级中断电/异常断开/重试与 USB 恢复、旧 32B 戳/旧记录保留 VM 升级专项、写失败重试、长名字 `(BLE)`、其它产品默认项；协议帧/位域/模式判定不变。
 - ⚠️ **当前工作区**：`USER_CAN_SILENT_MODE` 暂为 0，当前 `update.ufw` 是测试 ACK 版；交付前必须改回 1 重建并复核启动日志。
 - ⚠️ **HW-001**：当前样机/旧板 R5=120Ω 实贴；客户要求本节点不带 120Ω；待硬件拆/确认 DNP，未解决。
 - ⚠️ **CAN 错误处理**：未做 EFLG/Bus-Off 检测与自动重初始化、无接收/错误计数、无硬件验收滤波；混合总线高负载可能丢目标帧，异常后需重新上电。
 - ⚠️ **日志**：除初始化 `[can] init stat=... mode=... cnf=...` 外无接收/错误日志；排查靠逻辑分析仪/PCAN 侧、工具或实测现象。
-- ⚠️ **OTA / 旧记录升级**：`CONFIG_APP_OTA_ENABLE` 当前关闭，RCSP/BLE OTA 未启用；`vm_need_recover()` 回白灯路径、旧 v1 记录升级回白灯均未实机验证（当前 `-format all` 下载会清 VM，默认不会留下旧记录）。
+- ⚠️ **OTA / 旧记录升级**：默认 `CONFIG_APP_OTA_ENABLE=0`（只关 RCSP/JL-OTA，不是测试盒通道）、默认 SPP_AND_LE/BLE 测试盒通道；**12-26 实测：OTA 后回新构建默认色（测试期红）/灯态回默认，同文件再次升级与不同构建均重置；与完整蓝牙名/升级戳记录无关；测试期间临时红构建验证新默认状态生效后恢复白，当前默认白**；最终 14:50 白/当前名包尚未重新烧录/复测；旧 v1 记录升级回默认色（当前白）、旧 32B 戳/旧记录保留 VM 升级专项未逐项确认（当前 `-format all` 下载会清 VM，默认不会留下旧记录）。
 - ⚠️ **工具验证**：`can_light_webui` v1.2.0 的 Mock + 无头/自动测试通过；真实模式已打开 PCAN_USBBUS1 并成功发帧（曾见 0 ACK 错误、少量总线错误），但**未见目标灯板完成灯效/ACK/超时等逐项验收**；工具说明见 [调试手册.md](调试手册.md) 与 [README.md](README.md)。
 - ❓ **内部约定**：Mode 0/6~15 的“字段级忽略/其他字段照常”、Request=3 按保持、Area=3 保持等为 2026-12-24 确认的内部口径；客户文档未逐条写明。Mode 4 用户已暂缓：整帧忽略、保持当前状态、不展开（范围差距）；节拍/亮度曲线/色序可实机调（当前值见 `light_ctrl.c` 与 `user_config.h`）。
 
 ---
 
-*核对日期：2026-12-25；协议字段与实现以 `can_protocol.c`、`can_protocol.h`、`sit2515.c`、`light_ctrl.c`、`light_ctrl.h`、`save_flash.c` 为准。本文“已实现”指当前工作区代码与构建，不代表已完成实机验证；验证边界见 [调试手册.md](调试手册.md)。*
+*核对日期：2026-12-26；协议字段与实现以 `can_protocol.c`、`can_protocol.h`、`sit2515.c`、`light_ctrl.c`、`light_ctrl.h`、`save_flash.c` 为准。本文“已实现”指当前工作区代码与构建，不代表已完成实机验证；12-26 实测对象为测试期临时构建，当前 14:50 白/当前名最终包尚未重新烧录/复测；验证边界见 [调试手册.md](调试手册.md)。*

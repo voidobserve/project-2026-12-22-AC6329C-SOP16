@@ -14,6 +14,7 @@
 #include "app_charge.h"
 #include "app_power_manage.h"
 #include "asm/charge.h"
+#include "storage/save_flash.h"
 
 #if TCFG_KWS_VOICE_RECOGNITION_ENABLE
 #include "jl_kws/jl_kws_api.h"
@@ -222,6 +223,8 @@ void app_main()
     }
 #endif
 
+
+    save_flash_bt_name_init();
 
     log_info("run app>>> %s", it.name);
     log_info("%s,%s", __DATE__, __TIME__);

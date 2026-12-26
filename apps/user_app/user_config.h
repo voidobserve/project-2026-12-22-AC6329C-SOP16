@@ -69,4 +69,12 @@
 // syscfg 存储项 ID（用户区专用，勿与 SDK 占用冲突）
 #define USER_LIGHT_SAVE_ID 15
 
+// 蓝牙名默认覆盖：蓝牙名/schema/构建戳任一变化，升级后首启重写蓝牙名
+#define USER_CFG_SCHEMA_VER      0x0100
+#define USER_CFG_BUILD_STAMP     (__DATE__ " " __TIME__) // 构建自动刷新，见板级 Makefile
+#define USER_CFG_BUILD_STAMP_LEN 24
+#define CFG_USER_CFG_STAMP       44 // 用户自定义区；未被 user_cfg_id.h 占用
+#define USER_CFG_BT_NAME         "CAN_RGB" // 换产品只改这里 + 重编
+#define USER_CFG_BT_NAME_STORE_LEN 32 // CFG_BT_NAME 存储长度，对齐 LOCAL_NAME_LEN
+
 #endif /* __USER_CONFIG_H__ */

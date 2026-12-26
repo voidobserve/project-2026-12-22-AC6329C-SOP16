@@ -354,8 +354,8 @@
 //                                  蓝牙配置                                       //
 //*********************************************************************************//
 #define TCFG_USER_TWS_ENABLE                      0   //tws功能使能
-#define TCFG_USER_BLE_ENABLE                      0   // 本工程无蓝牙功能：关闭 BLE
-#define TCFG_USER_EDR_ENABLE                      0   // 本工程无蓝牙功能：关闭 EDR
+#define TCFG_USER_BLE_ENABLE                      1   //BLE功能使能（蓝牙测试盒升级通道）
+#define TCFG_USER_EDR_ENABLE                      0   //EDR关闭（测试盒走BLE）
 
 #if TCFG_USER_EDR_ENABLE
 #define USER_SUPPORT_PROFILE_SPP    1
