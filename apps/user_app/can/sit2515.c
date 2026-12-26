@@ -42,7 +42,7 @@
 #define RXB_CTRL_ALL 0x60 // RXM=11：接收任意有效报文，由软件再按 ID 过滤
 // REQOP/OPMODE=011：Listen-only 静默模式；只接收，不发送（含 ACK/错误帧）
 #define SIT2515_MODE_LISTEN_ONLY 0x60
-// REQOP/OPMODE=000：Normal；仅测试变体使用（保留 ACK；本驱动仍不发应用帧）
+// REQOP/OPMODE=000：Normal；交付默认（保留 ACK；本驱动仍不发应用帧）
 #define SIT2515_MODE_NORMAL 0x00
 
 // 软 SPI 半位延时：GPIO 翻转本身已占若干周期；这里给足 SIT2515 采样余量
@@ -197,9 +197,10 @@ static void rx_read_buf(u8 use_rx1, u8 *rx_buffer, u8 length_bytes)
 }
 
 /**
- * @brief 初始化 SIT2515：引脚、复位、位定时、接收滤波与静默模式
+ * @brief 初始化 SIT2515：引脚、复位、位定时、接收滤波与 CAN 工作模式
  * @note 只在启动任务调用；8 MHz 晶振下按 CNF1/2/3 配置为 500 kbps；
- *       静默模式不发送、不 ACK；不配置发送邮箱、不开启中断（驱动只轮询）
+ *       交付默认 Normal+ACK（只回 ACK，不发应用帧）；宏置 1 时 Listen-only；
+ *       不配置发送邮箱、不开启中断（驱动只轮询）
  */
 void sit2515_init(void)
 {
@@ -227,7 +228,7 @@ void sit2515_init(void)
     reg_write(REG_RXM1EID0, 0x00);
     reg_write(REG_CANINTF, 0x00);
 
-    // 交付默认 Listen-only；测试宏置 0 时 Normal（保留 ACK，仍不发应用帧）
+    // 交付默认 Normal+ACK；宏置 1 时 Listen-only（不 ACK/错误帧）
     {
         u8 canctrl = USER_CAN_SILENT_MODE ? SIT2515_MODE_LISTEN_ONLY
                                           : SIT2515_MODE_NORMAL;
@@ -243,7 +244,7 @@ void sit2515_init(void)
         }
     }
     printf("[can] init stat=%02x mode=%s cnf=%02x/%02x/%02x\n", status,
-           USER_CAN_SILENT_MODE ? "listen" : "TEST-NORMAL-ACK",
+           USER_CAN_SILENT_MODE ? "listen" : "NORMAL-ACK",
            reg_read(REG_CNF1), reg_read(REG_CNF2), reg_read(REG_CNF3));
 }
 

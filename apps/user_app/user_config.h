@@ -40,7 +40,7 @@
 #define USER_CAN_PIN_MOSI IO_PORTB_07 // 主出从入（接 SIT2515 SI）
 #define USER_CAN_PIN_MISO IO_PORTB_05 // 主入从出（接 SIT2515 SO，输入上拉）
 
-// CAN 工作模式：1=交付静默 Listen-only（不 ACK）；0=测试 Normal（保留 ACK，仍不发应用帧）
+// CAN 工作模式：0=交付 Normal+ACK（保留 ACK，仍不发应用帧）；1=可选 Listen-only（不 ACK/错误帧）
 #ifndef USER_CAN_SILENT_MODE
 #define USER_CAN_SILENT_MODE 0
 #endif
