@@ -1,6 +1,6 @@
 /**
  * @file    user_config.h
- * @brief   用户区可调配置：灯控引脚、PWM 亮度、角色、节拍与存储
+ * @brief   用户区可调配置：灯控引脚、PWM 亮度、角色、声控计时与存储
  * @depend  asm/gpio.h、asm/mcpwm.h
  */
 
@@ -48,13 +48,22 @@
 #error "USER_CAN_SILENT_MODE must be 0 or 1"
 #endif
 
-// 灯控：默认速度、声控超时/节拍与开机自检（时长/亮度参数见 light/light_ctrl.c）
+// 灯控：默认速度、声控计时/亮度与开机自检（参数见本文件与 light/light_ctrl.c）
 #define USER_LIGHT_DEFAULT_SPEED                                               \
     100 // 非声控恢复且未收到 B4 时的默认速度（0~100）
 #define USER_LIGHT_SOUND_TIMEOUT_MS 1000 // mode5 无有效数据超时，超时只门控输出
-#define USER_LIGHT_SOUND_BEAT_SLOW_MS 1600 // B4=0 时的一拍时长（ms）
-#define USER_LIGHT_SOUND_BEAT_FAST_MS 200  // B4=100 时的一拍时长（ms）
-#define USER_LIGHT_SELFTEST_STEP_MS   300  // 开机自检每种颜色的时长（ms）
+#define USER_LIGHT_SOUND_HOLD_MS    700  // 无有效数据时保持最后亮度的时长（ms）
+#define USER_LIGHT_SOUND_FADE_MS    300  // 超时前线性淡出到 0 的时长（ms）
+#define USER_LIGHT_SOUND_COLOR_HOLD_MS 10000 // 每色累计有效出声时间（ms）
+#define USER_LIGHT_SELFTEST_STEP_MS    300   // 开机自检每种颜色的时长（ms）
+#define USER_LIGHT_SOUND_CURVE_BIAS                                            \
+    ((USER_LED_BRIGHTNESS_FULL + 1u) / 2u) // 固定对比曲线偏置，越小对比越强
+#define USER_LIGHT_SOUND_CURVE_DIV                                             \
+    (USER_LED_BRIGHTNESS_FULL + USER_LIGHT_SOUND_CURVE_BIAS) // 归一化分母
+#if (USER_LIGHT_SOUND_HOLD_MS + USER_LIGHT_SOUND_FADE_MS) !=                   \
+    USER_LIGHT_SOUND_TIMEOUT_MS
+#error "sound hold + fade must equal timeout"
+#endif
 
 // 产品角色：B1.7 底盘位全设备/全模式忽略，仅 BODY（B1.6）
 

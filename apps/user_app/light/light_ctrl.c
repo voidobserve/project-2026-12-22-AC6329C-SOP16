@@ -44,8 +44,8 @@ static u8 selftest_active;      // 1=开机自检 R/G/B 阶段
 static u16 selftest_elapsed_ms; // 自检已运行时间
 static u8 mode5_data_seen; // 上电/进入 mode5 后是否收到有效数据（RAM-only）
 static u16 mode5_age_ms;   // 距最后一次有效 mode5 数据的时间
-static u16 mode5_beat_elapsed_ms; // 当前拍内已过时间
-static u8 mode5_color_index;      // 当前颜色序号
+static u32 mode5_color_elapsed_ms; // 当前颜色已累计的有效出声时间
+static u8 mode5_color_index;       // 当前颜色序号
 
 /**
  * @brief 把亮度档换算为输出层百分比再取系数
@@ -223,7 +223,7 @@ void light_ctrl_init(const light_state_t *restored_state)
     selftest_elapsed_ms = 0;
     mode5_data_seen = 0;
     mode5_age_ms = 0;
-    mode5_beat_elapsed_ms = 0;
+    mode5_color_elapsed_ms = 0;
     mode5_color_index = 0;
     WS2812FX_init(WS2812_LED_COUNT, WS2812_PIXEL_TYPE);
     WS2812FX_setBrightness(
@@ -268,7 +268,7 @@ void light_ctrl_apply(const can_light_cmd_t *command)
             if (light_state.mode == LIGHT_MODE_SOUND) {
                 mode5_data_seen = 0;
                 mode5_age_ms = 0;
-                mode5_beat_elapsed_ms = 0;
+                mode5_color_elapsed_ms = 0;
                 mode5_color_index = 0;
             } else {
                 mode5_data_seen = 0;
@@ -281,7 +281,7 @@ void light_ctrl_apply(const can_light_cmd_t *command)
     if (command->level <= 5u) {
         light_state.level = command->level;
     }
-    // Speed >100 未定义：不改变速度；B4 非声控为动画速度，声控为音频频率
+    // Speed >100 未定义：不改变速度；B4 非声控为动画速度，声控不使用
     if (command->speed <= 100u) {
         light_state.speed = command->speed;
     }
@@ -290,18 +290,13 @@ void light_ctrl_apply(const can_light_cmd_t *command)
     light_state.rgb[1] = command->rgb[1];
     light_state.rgb[2] = command->rgb[2];
 
-    // B5 仅声控有效；有效声控数据帧：Mode=5，或当前已是 mode5 的 Mode=0
+    // B5 仅声控有效；有效声控数据帧：Mode=5，或当前已是 mode5 的 Mode=0；
+    // B5=0 也算有效帧（静音/刷新超时），不重置颜色计时
     sound_frame = (command->power == 1u) &&
                   (light_state.mode == LIGHT_MODE_SOUND) &&
                   (command->mode == LIGHT_MODE_SOUND ||
                    (command->mode == 0u && old_mode == LIGHT_MODE_SOUND));
     if (sound_frame) {
-        if (!mode5_data_seen || mode5_age_ms >= USER_LIGHT_SOUND_TIMEOUT_MS) {
-            mode5_beat_elapsed_ms = 0; // 从黑->有数据/超时恢复：重新起拍
-        }
-        if (command->music == 0u) {
-            mode5_beat_elapsed_ms = 0; // 静音后恢复也从拍头开始
-        }
         light_state.music = command->music;
         mode5_data_seen = 1;
         mode5_age_ms = 0;
@@ -342,15 +337,12 @@ void light_ctrl_apply(const can_light_cmd_t *command)
 }
 
 /**
- * @brief 声控 mode5 直出 PWM：8 色硬切 + 拍内亮度衰减 + 1s 无数据黑灯
+ * @brief 声控 mode5 直出 PWM：8 色硬切 + B5 亮度 + 无数据保持/淡出
  * @note 只门控输出，不改 light_state.on/mode，不触发存盘；不走 WS2812FX
  */
 static void sound_tick(void)
 {
-    u16 period;
     u8 scale;
-    u32 remaining;
-    u16 speed;
 
     seg_valid = 0;
     seg_scale_valid = 0;
@@ -362,30 +354,28 @@ static void sound_tick(void)
         return;
     }
 
-    speed = light_state.speed;
-    if (speed > 100u) {
-        speed = 100u;
-    }
-    period = (u16)(USER_LIGHT_SOUND_BEAT_SLOW_MS -
-                   (u32)speed *
-                       (USER_LIGHT_SOUND_BEAT_SLOW_MS -
-                        USER_LIGHT_SOUND_BEAT_FAST_MS) /
-                       100u);
-    if (period < USER_LIGHT_SOUND_BEAT_FAST_MS) {
-        period = USER_LIGHT_SOUND_BEAT_FAST_MS;
-    }
-
-    mode5_beat_elapsed_ms += USER_TICK_MS;
-    if (mode5_beat_elapsed_ms >= period) {
-        mode5_beat_elapsed_ms %= period;
-        mode5_color_index++;
-        if (mode5_color_index >= (u8)SOUND_COLOR_COUNT) {
-            mode5_color_index = 0;
+    // 固定对比曲线：单调、无时间项；B5=0 由前置门控输出全灭
+    scale = (u8)(((u32)light_state.music *
+                      (light_state.music + USER_LIGHT_SOUND_CURVE_BIAS) +
+                  USER_LIGHT_SOUND_CURVE_DIV / 2u) /
+                 USER_LIGHT_SOUND_CURVE_DIV);
+    if (mode5_age_ms > USER_LIGHT_SOUND_HOLD_MS) {
+        // 无数据进入淡出段：按剩余窗口线性降到 0，颜色计时暂停
+        scale = (u8)((u32)scale *
+                     (u32)(USER_LIGHT_SOUND_TIMEOUT_MS - mode5_age_ms) /
+                     USER_LIGHT_SOUND_FADE_MS);
+    } else {
+        // 有效出声段才推进颜色计时；静音、淡出、关灯、自检均暂停
+        mode5_color_elapsed_ms += USER_TICK_MS;
+        if (mode5_color_elapsed_ms >= USER_LIGHT_SOUND_COLOR_HOLD_MS) {
+            mode5_color_elapsed_ms -= USER_LIGHT_SOUND_COLOR_HOLD_MS;
+            mode5_color_index++;
+            if (mode5_color_index >= (u8)SOUND_COLOR_COUNT) {
+                mode5_color_index = 0;
+            }
         }
     }
 
-    remaining = (u32)(period - mode5_beat_elapsed_ms);
-    scale = (u8)((u32)light_state.music * remaining / period);
     rgb_pwm_set_rgb_scale(sound_colors[mode5_color_index][0],
                           sound_colors[mode5_color_index][1],
                           sound_colors[mode5_color_index][2], scale);
@@ -423,14 +413,16 @@ void light_ctrl_tick(void)
 {
     u32 segment_signature;
     u8 speed_signature;
-
     run_tick_per_10ms();
 
-    // 1s 超时计时包含自检期间；超时只门控输出，不改 on/mode
-    if (light_state.mode == LIGHT_MODE_SOUND && mode5_age_ms < 0xFFFFu) {
+    // 无数据超时计时包含自检期间；到超时值后饱和，避免回绕重新出光
+    if (light_state.mode == LIGHT_MODE_SOUND &&
+        mode5_age_ms < USER_LIGHT_SOUND_TIMEOUT_MS) {
         mode5_age_ms += USER_TICK_MS;
+        if (mode5_age_ms > USER_LIGHT_SOUND_TIMEOUT_MS) {
+            mode5_age_ms = USER_LIGHT_SOUND_TIMEOUT_MS;
+        }
     }
-
     if (selftest_active) {
         selftest_tick();
         return;
@@ -469,7 +461,6 @@ void light_ctrl_tick(void)
     }
     {
         u8 scale = brightness_scale_from_level();
-
         // 只改亮度时不重配段/不复位动画，但要让 WS2812FX 用现有像素再出一次帧
         if (!seg_scale_valid || scale != seg_scale) {
             seg_scale = scale;

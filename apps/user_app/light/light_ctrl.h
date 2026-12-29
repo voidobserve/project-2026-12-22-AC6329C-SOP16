@@ -28,8 +28,8 @@ typedef struct
     u8 mode;   // 1=常亮，2=呼吸，3=渐变，5=声控；4 不落盘
     u8 level;  // 亮度档（0~5；0 为最小维持，不是关灯）
     u8 rgb[3]; // 当前 R/G/B
-    u8 speed;  // B4：非声控动画速度 / 声控音频频率（0~100；RAM-only）
-    u8 music;  // B5：仅声控音乐音量（0~255；RAM-only）
+    u8 speed;  // B4：非声控动画速度；声控不使用（0~100；RAM-only）
+    u8 music;  // B5：仅声控亮度（0~255；RAM-only）
 } light_state_t;
 
 /**
